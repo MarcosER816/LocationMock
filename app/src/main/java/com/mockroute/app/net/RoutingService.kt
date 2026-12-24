@@ -61,6 +61,8 @@ class RoutingService(private val cache: RouteCache) {
                 else -> "${e.userMessage} Using a straight line."
             }
             StraightLineProvider.build(points, profile, notice)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // replaced by a newer request: not a failure
         } catch (e: Exception) {
             Log.e(TAG, "routing crashed", e)
             StraightLineProvider.build(points, profile, "Routing unavailable (${e.javaClass.simpleName}). Using a straight line.")

@@ -115,7 +115,7 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                         "Only the first point (A) and the last point are movable. Points shared by two steps are fixed: " +
                             "to change one, delete the steps after it.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { tc.anchorToRealLocation()?.let(vm::showMessage) }) { Text("Use my location") }

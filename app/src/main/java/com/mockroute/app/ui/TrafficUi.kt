@@ -99,7 +99,7 @@ fun TrafficRow(
             TrafficStatus.Loading -> Text("Fetching typical traffic (≤ ${TrafficPlanner.MAX_REQUESTS_PER_PLAN} requests)…", style = MaterialTheme.typography.bodySmall)
         }
         if (cacheInfo.isNotEmpty() && status !is TrafficStatus.Off) {
-            Text(cacheInfo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            Text(cacheInfo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (picking) DeparturePicker(departureEpochS, onDismiss = { picking = false }) {

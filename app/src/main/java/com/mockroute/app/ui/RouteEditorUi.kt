@@ -184,7 +184,7 @@ fun SegmentSheet(
                                 else -> "The end is fixed by the neighbouring step"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

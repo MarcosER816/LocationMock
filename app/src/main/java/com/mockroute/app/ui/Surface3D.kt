@@ -124,6 +124,6 @@ fun Surface3D(values: FloatArray, n: Int, modifier: Modifier = Modifier) {
             Text("Auto-rotate", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             Switch(checked = autoRotate, onCheckedChange = { autoRotate = it })
         }
-        Text("$fps fps · drag to rotate · ${n}×$n grid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+        Text("$fps fps · drag to rotate · ${n}×$n grid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

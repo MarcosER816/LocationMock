@@ -30,7 +30,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -143,13 +142,13 @@ private fun FeasibilityBanner(
     val ok = result.feasible
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = if (ok) Color(0xFFE6F4EA) else Color(0xFFFCE8E6),
-            contentColor = Color(0xFF202124),
+            containerColor = if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+            contentColor = if (ok) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer,
         ),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (ok) {
-                Text("Feasible ✓", style = MaterialTheme.typography.titleMedium, color = Color(0xFF137333))
+                Text("Feasible ✓", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
                 Text("Needs ≥ ${fmtKmh(result.requiredAverageMps)} average to arrive by ${fmtHmm(p.tMax)}.")
                 Text(
                     "Fastest possible at ${fmtKmh(p.vMax)} with a = ${"%.1f".format(Locale.US, p.aMaxMps2)} m/s²: " +
@@ -157,7 +156,7 @@ private fun FeasibilityBanner(
                     style = MaterialTheme.typography.bodySmall,
                 )
             } else {
-                Text("Not feasible", style = MaterialTheme.typography.titleMedium, color = Color(0xFFC5221F))
+                Text("Not feasible", style = MaterialTheme.typography.titleMedium)
                 result.issues.forEach { Text("• " + issueText(it, d, p, result)) }
                 if (Feasibility.Issue.TooSlow in result.issues || Feasibility.Issue.NoSpeed in result.issues) {
                     CoupledPanel(d, p, onApply)
@@ -188,7 +187,6 @@ private fun CoupledPanel(d: Double, p: SegmentPlanSettings, onApply: (CoupledSli
     if (c.tooLongForCaps) {
         Text(
             "Too long: even 100 km/h for 6 h isn't enough. Make the route shorter.",
-            color = Color(0xFFC5221F),
         )
         return
     }

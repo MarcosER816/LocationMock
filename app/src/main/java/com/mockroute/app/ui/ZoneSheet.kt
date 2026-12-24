@@ -227,7 +227,7 @@ private fun RoadsRow(vm: MainViewModel, def: com.mockroute.core.zone.ZoneDefinit
             Text(
                 "Street downloads today: ${vm.overpassRequestsToday(settings)} / ${com.mockroute.app.net.OverpassClient.DAILY_LIMIT}",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         OutlinedButton(onClick = vm::refreshRoads, enabled = status !is RoadsStatus.Loading) { Text("Update streets") }

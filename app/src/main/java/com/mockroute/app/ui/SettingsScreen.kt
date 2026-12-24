@@ -73,7 +73,7 @@ private fun BackgroundSection(vm: MainViewModel) {
         Text(
             String.format(Locale.US, "Last run: %d updates, longest gap %.1f s, %d late", stats.ticks, stats.maxGapMs / 1000.0, stats.lateTicks),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.outline,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     if (com.mockroute.app.setup.SetupIntents.isXiaomi()) {
