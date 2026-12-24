@@ -1,14 +1,14 @@
 # Handoff
 
-_Last updated: 2026-11-10 — 1.0.1 (custom map style with 3-D buildings; provider time as the default) — CI + release `latest-debug`. Device checklist: docs/TESTING.md (not run yet)._
+_Last updated: 2026-12-24 — 1.0.2 (whole-app bug audit) — CI + release `latest-debug`. Device checklist: docs/TESTING.md (not run yet)._
 
 ## Done
 ### Stage 10 — polish and reliability (1.0.0)
 **Robustness**
-- **Screen-off runs:** the service holds a partial wake lock while simulating (released on stop, capped at 6 h
-  10 min). `WAKE_LOCK` permission added.
+- **Screen-off runs:** the service holds a partial wake lock while simulating (10 min at a time, renewed every
+  minute, so there is no limit on the trip's length; released on stop). `WAKE_LOCK` permission added.
 - **Resume after process death:** while a trip plays, `PlaybackStore` saves (name, elapsed, total, time) every 5 s
-  to `filesDir/playback.json`. A deliberate stop deletes it. On the next start, if it is < 12 h old and
+  to `filesDir/playback.json`. A deliberate stop deletes it. On every return to the app, if it is < 12 h old and
   unfinished, the map shows "…was interrupted at N % — Resume trip / Dismiss". Resume re-prepares the trip (same
   seeds) and starts at that offset.
 - **Mock app deselected mid-run:** the `SecurityException` on a tick stops the run cleanly and posts a notification
@@ -17,7 +17,7 @@ _Last updated: 2026-11-10 — 1.0.1 (custom map style with 3-D buildings; provid
 - **Offline:** an "Offline: showing saved map and routes only" notice (ConnectivityManager). MapLibre serves
   already-seen tiles from its ambient cache; routes, traffic and streets come from their disk caches.
 - **Background test** (Settings): 10 minutes of standing at the real location; `TickMonitor` counts ticks, late
-  ticks (> 1.5 s) and the longest gap → PASS / THROTTLED / stopped, with advice.
+  ticks (> 1.5 s) and the longest gap → PASS / SLOWED DOWN / stopped, with advice.
 - **Xiaomi / HyperOS helper** (shown when the manufacturer or brand is Xiaomi/POCO/Redmi): the five rules, **Open
   Autostart** (MIUI security-centre activity, falling back to app info) and **Open app info**.
 
@@ -68,6 +68,35 @@ _Last updated: 2026-11-10 — 1.0.1 (custom map style with 3-D buildings; provid
 - Full translation and full unit switching (see above).
 - Material component animations are stock.
 
+## 1.0.2 (whole-app audit, 2026-12-24)
+The user asked to check the whole app for bugs or misconceptions; everything found was fixed.
+- **Speed & time:** `MainViewModel._custom` (null = automatic) replaces the persisted plan. Hand-set values belong to
+  the route they were set for (`RouteId`, 30 m tolerance); changing the route or Walk/Car/Bus goes back to automatic.
+  Trip steps keep theirs until "Reset to automatic". Areas: `_zoneCustom`, standard values by kind and profile.
+  `TimelineCodec.decode` drops values that older versions saved with a step by accident.
+- **Automatic plans are flexible** (`SpeedProfileGenerator.Request.flexible`): waits shrink and bends are taken a bit
+  faster, so that the first plan takes the provider's time. Values set by hand are never bent.
+- **Trip step editing:** `core` `TraceEdits` holds the point rules (locked ends, loops, undo, clear). Only Route /
+  Trace / Draw are offered for a step and switching carries the points over. Opening ⏱ counts as Done. Area steps keep
+  their GPS and altitude settings.
+- **Trips:** New / Load / Import ask before replacing unsaved work, Save as… before overwriting, Delete before
+  deleting; names keep accents. Messages show on every screen; the map opens when a trip starts. A trip prepared more
+  than 30 min ago is prepared again. A step without a real route or without traffic says why.
+- **Pauses at an end:** a pause at the start/end makes that point fixed too (`Timeline.isFixed`).
+- **Streets:** an Overpass answer with a server error is never cached or read as "no streets" (`Overpass.problem`);
+  loop roads are kept; an area without usable streets explains itself.
+- **Service:** see Stage 10 above for the wake lock; a new simulation started during another continues from the exact
+  position (`SimulationState.exact`), not from the noisy one; standing still keeps the last direction. "Last trip" isn't
+  repeated when the app is reopened from Recents.
+- **Map:** `MapInk` has the colours drawn on the map, one set per map style (the old ones were almost invisible on the
+  dark map). While tracing, a tap always adds a point; a long press on the line shows the speed.
+- Durations are always spelled out (`Units.formatDuration`).
+- Hint texts use `onSurfaceVariant` (never `outline`, which is a border colour and unreadable as text); the feasibility
+  card uses the dark theme's containers.
+- **How it was checked:** `:core:test`, plus throw-away Robolectric tests of the view model, the service (a 6 h 40 min
+  trip on a simulated clock) and the Trip / Speed & time / Settings screens. They aren't in the repository. The map and
+  everything about HyperOS were not checked on a device.
+
 ## 1.0.1 (user requests, 2026-11-10)
 - **Map style:** the dark map is now MockRoute's own style, bundled in the APK as `assets/map_dark.json` and
   loaded with `BaseStyle.Json`. It is generated by `tools/make_map_style.py` from OpenFreeMap's `dark` style
@@ -81,7 +110,7 @@ _Last updated: 2026-11-10 — 1.0.1 (custom map style with 3-D buildings; provid
 - **Provider values as defaults:** with a router ETA, `AutoSettings` now uses it as given: time mean = ETA, speed
   mean = distance / ETA (the hour-of-day factor and the added crossing time are gone for that case; the standard-speed
   fallback with crossing waits remains only when there is no ETA; TomTom traffic still wins for car/bus with a key).
-  Walking plans still stop at crossings, inside the provider's total time.
+  In trips, walking plans still stop at crossings, inside the provider's total time (single routes have no crossings).
 - **First plan = exactly the provider's time:** a route's first plan uses the time mean itself (`lockTime`); **Shuffle**
   then samples around it. Standalone routes: `PlanController.shuffledFor`. Trips: a route step with
   `seedOffset == 0` in a trip that was never "Shuffle all"-ed (`seedBase == 1`), only when its settings are automatic.
@@ -108,7 +137,7 @@ _Last updated: 2026-11-10 — 1.0.1 (custom map style with 3-D buildings; provid
   A missed fix simply isn't injected.
 - **Settings → GPS noise:** preset chips **Off / Light / Realistic (default) / Heavy**, one error-scale slider per
   environment (×0.25–3, showing the resulting typical accuracy), seed field, **Debug overlay** switch (true path
-  as a thin black line; injected points purple, red during a jump; last 10 min).
+  as a thin line, white on the dark map; injected points purple, red during a jump; last 10 min).
 - The red "mocked location" dot and the status card show the *reported* (noisy) position.
 
 ### 0.9.0 fixes (phone report 2026-11-10)

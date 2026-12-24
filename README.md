@@ -31,64 +31,68 @@ zip that you extract first.)
 - **Battery saver** (same app page) → **No restrictions**.
 - Open **Recents**, long-press (or swipe down on) the MockRoute card → **Lock** 🔒 so it is not killed.
 
-## Using it (Stage 1)
+## Using it
 1. On first launch, follow the setup wizard until every step is green (Settings ⚙ → **Check setup** reopens it).
-2. The map shows your real location (blue). **Long-press** anywhere → **Simulate here** (stay at that point) or
-   **Walk straight to here** (≈ 5 km/h from where you are now).
+2. The map shows your real location (blue). **Long-press** anywhere → **Be here** (stay at that point) or
+   **Walk here** (≈ 5 km/h from where you are now).
 3. Control it from the card at the bottom or the notification: **Pause / Resume / Stop**. Stop (or swiping MockRoute
    out of Recents) gives you your real location back within ~30 s.
 
-## Routes (Stage 2)
+## Routes
 Use the toolbar at the top of the map:
-- **A → B**: A starts at your location; tap the map to set B, and drag A/B to adjust. The route follows streets
+- **Route:** A starts at your location; tap the map to set B, and drag A/B to adjust. The route follows streets
   for Walk / Car / Bus.
-- **Streets**: tap point after point; each step is routed along the streets. **Undo** / **Clear**.
-- **Free draw**: same as Streets, but with straight lines (no snapping).
-Then **Play at constant speed** moves your mocked location along the route.
+- **Trace:** tap point after point; each stretch is routed along the streets. **Undo** / **Clear**.
+- **Draw:** the same, but with straight lines.
 
-## Plans (Stage 4)
-Once the speed & time settings are feasible, the route is coloured by speed: green = slow, yellow = average,
-red = fast. A label shows the total time. Tap the line to see the speed and ETA at that spot. **Re-roll**
-generates a different plan; **Lock time** keeps the duration fixed. **Play plan** moves your mocked location along
-the route with that speed profile.
+The route is coloured by speed: green = slow, yellow = average, red = fast. A label shows the total time. The first
+plan takes the time the route provider gives; **Shuffle** makes a different one around it, and **Keep duration**
+keeps the time while shuffling. Tap the line to see the speed and arrival time at that spot (in Trace and Draw,
+long-press it: a tap adds a point). **Start** moves your mocked location along the route.
 
-## GPS noise (Stage 9)
+## Speed & time
+Everything is automatic until you change it: the provider's time for this route, or the typical traffic for Car and
+Bus with a TomTom key. To use your own values, tap **Speed & time** in the route panel: set the speed range and the
+time range, and shape each one with a mean/mode and a consistency (higher = steadier), shown as live curves. Pick an
+acceleration preset or type a value. A green banner means it's possible. A red one explains why it isn't and offers
+two linked sliders (top speed ↔ longest time) plus **Apply**. Your own values are for that route only: a different
+route starts automatic again. **Reset to automatic** goes back.
+
+## Traffic (Car/Bus)
+With a free TomTom key (Settings → Traffic), Car and Bus routes get typical traffic for your departure time. Tap
+**Depart …** to choose it. The app predicts the trip duration and marks the worst congestion points in red
+("≈ 08:14, 14 km/h, +4 min"). One prediction uses at most 12 of the 2,500 free daily TomTom requests, and is reused
+for 7 days.
+
+## Areas
+Toolbar → **Area**, then pick **Building** or **Streets**.
+
+**Building** (wander freely inside):
+1. **Shape:** tap the corners and tap **Close shape**.
+2. **Start point / End point:** tap near the walls; both always sit on the edge.
+3. **Favourite spots:** mark where you tend to be (drag the circles, adjust size and rotation). **3D preview** shows
+   the result as a surface.
+4. **Start:** you enter at A, wander around (pausing sometimes) and leave at B after the planned time.
+
+**Streets** (Walk / Car / Bus): draw a neighbourhood. The app loads its streets from OpenStreetMap once (kept 30
+days; **Update streets** loads them again), and you wander only along real streets inside it. A and B can be inside
+or on the edge and snap to the nearest street.
+
+## Trips
+Tap **⏱** on the map to chain steps: **+ Route / + Building / + Streets / + Pause**. Points are named A, B, C…; each
+step starts where the previous one ends, and those shared points are fixed (only the first and last point move;
+steps are added or deleted only at the start or the end). The first point A is your real location. Speed and time are
+automatic for every step unless you set them. **Start trip** prepares everything and runs the whole day in one go;
+the notification shows the current step, and **Skip** (**Next step** in the notification) jumps ahead. **Save as…** and **Load** keep trips on the phone;
+**Export JSON / Import** move them between phones, and **Export GPX** saves the planned track.
+
+If a trip is interrupted (for example, the phone closed the app), the map offers **Resume trip** when you come back.
+
+## GPS noise
 Settings → **GPS noise** (Off / Light / Realistic / Heavy): the simulated location jitters like a real phone's
 GPS, with a changing accuracy circle, larger errors indoors, occasional short jumps near buildings and a few
 missed fixes. Each environment has its own strength slider; the **Debug overlay** shows the true path against the
-injected points.
-
-## Timeline (Stage 8)
-Tap **⏱** on the map to chain steps: **+ Route / + Indoor / + Street / + Pause**. Points are named A, B, C…; each
-step starts where the previous one ends, and those shared points are fixed (only the first and last point move;
-steps are added or deleted only at the start or the end). The first point A is your real location. Speed and time
-are automatic (traffic at that hour, route ETA, and street-crossing waits when walking) unless you set them. **Plan all**, then **Play** runs the whole day in one go; the notification shows the current segment,
-and **Skip** jumps ahead. Save, load, import/export timelines (JSON) and export the planned track as GPX.
-
-## Street zone (Stage 7)
-Toolbar → **Zone** → **Streets** (Walk / Car / Bus): draw a neighbourhood. The app loads its streets from
-OpenStreetMap once (cached 30 days; **Refresh roads** to update), and you wander only along real streets inside
-it. A and B snap to the nearest road, and hotspots bias where you go.
-
-## Indoor zone (Stage 6)
-Toolbar → **Indoor**:
-1. **Shape:** tap the corners of a room or building and tap **Close shape**.
-2. **Entry A / Exit B:** tap near the walls; A and B always sit on the edge.
-3. **Hotspots:** mark where you tend to be (drag circles, adjust their size and rotation). **3D preview** shows
-   the result as a 3D surface.
-4. **Play zone:** you enter at A, wander around (pausing sometimes) and leave at B after the planned time.
-
-## Traffic (Stage 5, Car/Bus)
-With a free TomTom key (Settings → Traffic), Car and Bus routes get typical traffic for your departure time. Tap
-**Depart …** to choose it. The app predicts the trip duration, marks the worst congestion points in red
-("≈ 08:14, 14 km/h, +4 min") and fills in the speed & time settings automatically; you can still edit them. One
-prediction uses at most 12 of the 2,500 free daily TomTom requests, and is reused for 7 days.
-
-## Speed & time (Stage 3)
-In the route sheet tap **Speed & time…**. Set the speed range (km/h) and the time range (h:mm), and shape each one
-with a mean/mode and a "shape" (higher = narrower), shown as live curves. Pick an acceleration preset or type
-a value. A green banner means the segment is possible. A red one explains why it isn't and offers two linked
-sliders (top speed ↔ max time) plus **Apply**.
+reported points.
 
 ## Optional API keys (stored only on your phone)
 Street routing needs a free key, pasted in **MockRoute → Settings ⚙ → Routing** (saved as you type, kept only on

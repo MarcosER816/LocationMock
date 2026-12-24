@@ -27,8 +27,9 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
    mocking (editable). Points are labelled A, B, C, D… Points shared by two steps are FIXED (no editor may move them;
    to change one, delete the steps after it); only the first and last point move. Steps are added/removed only at
    the start or the end; no reordering. While editing a step, the other steps show in grey (routes as lines, zones
-   as a grey heatmap). Default speed & time per route step are data-driven (TomTom traffic at that hour → router
-   ETA × hour congestion → standard speed; walking adds street-crossing waits) until the user sets them.
+   as a grey heatmap). Default speed & time per route step are data-driven (TomTom traffic at that hour → the
+   router's own time as given → standard speed for the hour; walkers wait at some crossings inside that time) until
+   the user sets them.
 8. Noise: time-correlated Gauss–Markov error, varying accuracy (open sky ≈3–8 m, urban worse, indoor much worse),
    occasional multipath jumps, consistent speed/bearing/altitude, 1 Hz.
 
@@ -73,7 +74,8 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
 - Map (bundled `assets/map_dark.json`, built by `tools/make_map_style.py`): buildings lighter than the streets and
   in 3-D, green areas dark green, water blue.
 - Default speed & time of a route = the provider's values as given; the first plan takes exactly the provider's
-  time, Shuffle samples around it.
+  time, Shuffle samples around it. Values set by hand belong to that route: a different route is automatic again.
+- Ask before anything that would lose the user's work (replacing an unsaved trip, overwriting or deleting a saved one).
 - Buttons are smooth squares (use the wrappers in `ui/Widgets.kt`; never Material's pill buttons).
 - Animations: ease-OUT only, never ease-in, at most 0.1 s (`AppMotion.spec()`).
 - The map always keeps at least 50 % of the screen; bottom panels scroll inside ≤ 45 %.

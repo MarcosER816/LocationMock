@@ -61,12 +61,15 @@ where they differ a lot).
 | 6.3 | **Start trip** without preparing first | It prepares, then starts by itself | |
 | 6.4 | Watch the joins between steps | No jump at B, C, D; one continuous run | |
 | 6.5 | Notification | Shows "2/4 · …", progress, **Next step**, Pause, Stop | |
-| 6.6 | Save as…, Load, Export JSON, Export GPX, Import | All work | |
+| 6.6 | Save as…, Load, Export JSON, Export GPX, Import | All work; New / Load / Import ask first if the trip isn't saved | |
+| 6.7 | Edit a Car step and tap **Done** without opening Speed & time | The card still says "Speed & time: automatic" | |
+| 6.8 | Edit a route step: Route → Trace → tap two points → Done | The step keeps its start; both points are used | |
+| 6.9 | Save a trip as "Mañana", save it again | The name keeps its accent; the second time it asks before replacing | |
 
 ## 7. GPS noise
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 7.1 | Realistic + Debug overlay, walking route | Dot jitters a few metres around the black line; blue accuracy circle changes size | |
+| 7.1 | Realistic + Debug overlay, walking route | Dot jitters a few metres around the thin white line; blue accuracy circle changes size | |
 | 7.2 | Building area | Clearly larger error and circle | |
 | 7.3 | **Be here** for 2 minutes | Dot keeps wandering gently | |
 | 7.4 | Preset Off | Perfect line again | |
@@ -75,7 +78,7 @@ where they differ a lot).
 ## 8. Reliability
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 8.1 | Settings → Background test → **Run 10-minute test**, screen off | "PASS … No throttling" | |
+| 8.1 | Settings → Background test → **Run 10-minute test**, screen off | "PASS … The phone didn't slow it down" | |
 | 8.2 | 2-hour trip with the screen off | Still running at the end; notification progress correct | |
 | 8.3 | During a trip: Developer options → mock location app = Nothing | Simulation stops; notification explains how to re-select | |
 | 8.4 | Re-select MockRoute, open the app | "Resume trip" offer; it continues from where it stopped | |
@@ -83,8 +86,15 @@ where they differ a lot).
 | 8.6 | Swipe the app away from Recents during a simulation | Simulation stops; real location back | |
 | 8.7 | Quick Settings tile "MockRoute" | Idle: opens the app and starts the last trip. Running: stops | |
 | 8.8 | Long-press the app icon → "Last trip" | Starts the last trip | |
-| 8.9 | After a HyperOS update | Autostart, battery "No restrictions" and Recents lock still set (Settings → Xiaomi / HyperOS helper) | |
+| 8.9 | Start the last trip, stop it, then reopen MockRoute from Recents | Nothing starts by itself | |
+| 8.10 | After a HyperOS update | Autostart, battery "No restrictions" and Recents lock still set (Settings → Xiaomi / HyperOS helper) | |
 
-## 9. Not automated
+## 9. Speed & time (1.0.2)
+| # | Check | Expected | Result |
+|---|---|---|---|
+| 9.1 | Set your own time for one route, then make a different one | The new route shows the provider's time | |
+| 9.2 | Trace: tap on the line already drawn; then long-press it | The tap adds a point; the long press shows the speed | |
+
+## 10. Not automated
 There are no Compose UI tests in CI (no emulator step is feasible in this setup): sections 1–8 are the manual
 replacement. `:core` logic is covered by unit tests that run on every push.
