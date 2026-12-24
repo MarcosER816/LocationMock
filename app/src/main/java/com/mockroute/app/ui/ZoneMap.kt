@@ -12,6 +12,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -54,6 +56,7 @@ fun Modifier.mapHandlesDrag(
     val current by rememberUpdatedState(handles)
     val drag by rememberUpdatedState(onDrag)
     val tap by rememberUpdatedState(onTap)
+    val haptics = LocalHapticFeedback.current
     pointerInput(cameraState) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -72,13 +75,14 @@ fun Modifier.mapHandlesDrag(
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 if (!change.pressed) break
                 if (!moved && (change.position - down.position).getDistance() < slop) continue
+                if (!moved) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                 moved = true
                 val p = change.position + grab
                 val pos = projection.positionFromScreenLocation(DpOffset(p.x.toDp(), p.y.toDp()))
                 drag(hit.first, LatLon(pos.latitude.coerceIn(-85.0, 85.0), pos.longitude))
             }
             // A tap on a handle (no drag) never falls through to the map, so it can't add a duplicate corner.
-            if (!moved) tap(hit.first)
+            if (!moved) tap(hit.first) else haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
         }
     }
 }
@@ -91,6 +95,8 @@ fun ZoneLayers(
     roads: com.mockroute.core.streets.RoadGraph? = null,
     labels: Pair<String, String> = "A" to "B",
     ink: MapInk,
+    /** Size factor of the corners (they pop when one is added). */
+    pop: androidx.compose.runtime.State<Float>,
 ) {
     val def = state.def
     // Stage 7: the streets that can be used (street zones).
@@ -130,7 +136,7 @@ fun ZoneLayers(
 
     // Vertices.
     val vertSource = rememberGeoJsonSource(GeoJsonData.JsonString(pointsJson(def.vertices, def.vertices.map { "" })))
-    CircleLayer(id = "zone-vertices", source = vertSource, color = const(Color.White), radius = const(6.dp), strokeColor = const(ink.area), strokeWidth = const(3.dp))
+    CircleLayer(id = "zone-vertices", source = vertSource, color = const(Color.White), radius = const(6.dp * pop.value), strokeColor = const(ink.area), strokeWidth = const(3.dp))
 
     // Hotspot centres (numbered); the selected one bigger.
     val comps = remember(def) { state.components() }

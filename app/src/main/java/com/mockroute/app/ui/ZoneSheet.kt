@@ -1,11 +1,11 @@
 package com.mockroute.app.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,8 +39,10 @@ fun ZoneSheet(
     vm: MainViewModel,
     state: ZoneEditorState,
     status: ZoneStatus,
-    seed: Long,
     lockTime: Boolean,
+    starting: Boolean,
+    /** A trip step is open: it starts with its trip, and "Done" is above. */
+    inTrip: Boolean,
     onOpenPlan: () -> Unit,
 ) {
     val z = vm.zone
@@ -52,7 +54,7 @@ fun ZoneSheet(
         elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
     ) {
         Column(
-            Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.weight(1f, fill = false).animateContentSize(com.mockroute.app.ui.theme.AppMotion.spec()).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Stage 7: indoor (free wandering) vs streets (roads only); profile for streets.
@@ -78,7 +80,8 @@ fun ZoneSheet(
                     FilterChip(
                         selected = state.tool == t,
                         onClick = { z.setTool(t) },
-                        enabled = t == ZoneTool.Draw || def.closed,
+                        // Later steps need the shape; a point fixed by a neighbouring step can't be placed.
+                        enabled = t == ZoneTool.Draw || (def.closed && !(t == ZoneTool.Entry && z.lockEntry) && !(t == ZoneTool.Exit && z.lockExit)),
                         label = { Text(label) },
                     )
                 }
@@ -105,12 +108,12 @@ fun ZoneSheet(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!def.closed) {
-                            OutlinedButton(onClick = z::undoVertex, enabled = def.vertices.isNotEmpty()) { Text("Undo") }
-                            Button(onClick = { z.close()?.let(vm::showMessage) }) { Text("Close shape") }
+                            OutlinedButton(onClick = z::undoVertex, enabled = z.canUndo(def)) { Text("Undo") }
+                            Button(onClick = { z.close()?.let(vm::refuse) }, enabled = state.problem == null) { Text("Close shape") }
                         } else {
                             OutlinedButton(onClick = z::reopen) { Text("Reopen") }
                         }
-                        TextButton(onClick = z::clear) { Text("Clear") }
+                        TextButton(onClick = vm::clearArea, enabled = def.closed || z.canUndo(def)) { Text("Clear") }
                     }
                 }
                 ZoneTool.Entry, ZoneTool.Exit -> if (state.tool == ZoneTool.Exit && z.lockExit || state.tool == ZoneTool.Entry && z.lockEntry) Text(
@@ -171,7 +174,7 @@ fun ZoneSheet(
                 ZoneStatus.Generating -> Text("Generating…", style = MaterialTheme.typography.bodySmall)
                 is ZoneStatus.Ready -> {
                     val g = status.generated
-                    Text("Plan: ${g.label} · seed ${seed % 10000}", style = MaterialTheme.typography.titleSmall)
+                    Text("${I18n.tr("Plan")}: ${g.label}", style = MaterialTheme.typography.titleSmall)
                     g.zone.warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                     SpeedOverTimeChart(g.zone.plan, g.scale, Modifier.fillMaxWidth())
                 }
@@ -179,13 +182,12 @@ fun ZoneSheet(
             if (def.closed) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = onOpenPlan) { Text("Speed & time") }
-                    OutlinedButton(onClick = vm.zonePlanner::reroll) { Text("Shuffle") }
                     Text("Keep duration", style = MaterialTheme.typography.bodySmall)
                     Switch(checked = lockTime, onCheckedChange = vm.zonePlanner::setLockTime)
                 }
-                Button(onClick = vm::playZone, enabled = status is ZoneStatus.Ready, modifier = Modifier.fillMaxWidth()) { Text("Start") }
             }
         }
+        SheetActions(visible = def.closed, ready = status is ZoneStatus.Ready, starting = starting, inTrip = inTrip, onShuffle = vm.zonePlanner::reroll, onStart = vm::playZone)
     }
     if (show3d) {
         val grid = remember(def) { previewGrid(state) }

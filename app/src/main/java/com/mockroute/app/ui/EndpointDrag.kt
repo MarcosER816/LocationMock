@@ -7,8 +7,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.mockroute.core.geo.LatLon
@@ -36,6 +38,7 @@ fun Modifier.endpointDrag(
     val currentB by rememberUpdatedState(b)
     val preview by rememberUpdatedState(onPreview)
     val moved by rememberUpdatedState(onMoved)
+    val haptics = LocalHapticFeedback.current
     pointerInput(cameraState) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -52,6 +55,7 @@ fun Modifier.endpointDrag(
                 ?: return@awaitEachGesture
 
             down.consume()
+            haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
             // Keep the finger's offset from the marker centre so the marker doesn't jump under the finger.
             val grab = hit.second - down.position
             var last: LatLon? = null
@@ -65,7 +69,10 @@ fun Modifier.endpointDrag(
                 last = LatLon(pos.latitude.coerceIn(-85.0, 85.0), pos.longitude).also { preview(hit.first to it) }
             }
             preview(null)
-            last?.let { moved(hit.first, it) }
+            last?.let {
+                haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                moved(hit.first, it)
+            }
         }
     }
 }

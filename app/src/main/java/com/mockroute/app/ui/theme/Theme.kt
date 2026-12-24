@@ -2,6 +2,10 @@ package com.mockroute.app.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -47,6 +51,10 @@ object AppMotion {
     const val DURATION_MS = 100
     val EaseOut = CubicBezierEasing(0f, 0f, 0.2f, 1f)
     fun <T> spec() = tween<T>(durationMillis = DURATION_MS, easing = EaseOut)
+
+    /** Panels: slide up a little while they appear, and back down when they go. */
+    val enter = fadeIn(spec()) + slideInVertically(spec()) { it / 3 }
+    val exit = fadeOut(spec()) + slideOutVertically(spec()) { it / 3 }
 }
 
 private val Scheme = darkColorScheme(
@@ -73,7 +81,7 @@ private val Scheme = darkColorScheme(
     surfaceVariant = AppColors.SurfaceHigh,
     onSurfaceVariant = AppColors.TextDim,
     outline = AppColors.Outline,
-    outlineVariant = Color(0xFF30363D),
+    outlineVariant = Color(0xFF57606A),
     surfaceContainerLowest = Color(0xFF0A0D12),
     surfaceContainerLow = Color(0xFF12161C),
     surfaceContainer = AppColors.Surface,

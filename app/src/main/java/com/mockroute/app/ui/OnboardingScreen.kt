@@ -17,7 +17,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.Alignment
+import com.mockroute.app.ui.theme.AppMotion
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -35,12 +42,17 @@ private val PAGES = listOf(
         "Build a trip from steps (route, building, streets, pause). Each step starts where the last one ended. Other apps can detect mock locations: use it for testing and privacy only."),
 )
 
-/** Three-screen introduction shown once, before the setup wizard. No animation between pages (app motion rule). */
+/** Three-screen introduction shown once, before the setup wizard. Pages slide in 0.1 s; Back returns to the previous one. */
 @Composable
 fun OnboardingScreen(onDone: () -> Unit) {
     var page by rememberSaveable { mutableIntStateOf(0) }
-    val p = PAGES[page]
+    BackHandler(enabled = page > 0) { page-- }
     Scaffold { padding ->
+        AnimatedContent(page, transitionSpec = {
+            val way = if (targetState > initialState) 1 else -1
+            (fadeIn(AppMotion.spec()) + slideInHorizontally(AppMotion.spec()) { way * it / 4 }) togetherWith fadeOut(AppMotion.spec())
+        }, label = "page") { page0 ->
+        val p = PAGES[page0]
         Column(
             Modifier.fillMaxSize().padding(padding).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
@@ -53,7 +65,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
             Text(p.body, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PAGES.indices.forEach { i ->
-                    Box(Modifier.size(width = if (i == page) 22.dp else 8.dp, height = 8.dp).background(if (i == page) p.color else MaterialTheme.colorScheme.outline, AppShapes.shapes.extraSmall))
+                    Box(Modifier.size(width = if (i == page0) 22.dp else 8.dp, height = 8.dp).background(if (i == page0) p.color else MaterialTheme.colorScheme.outline, AppShapes.shapes.extraSmall))
                 }
             }
             // Big one-hand target at the bottom.
@@ -61,6 +73,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 Text(if (page < PAGES.lastIndex) "Next" else "Get started")
             }
             if (page < PAGES.lastIndex) TextButton(onClick = onDone) { Text("Skip for now") }
+        }
         }
     }
 }

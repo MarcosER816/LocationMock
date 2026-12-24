@@ -56,6 +56,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    /** What comes with [message]: a button ("Undo"), and whether it explains something that isn't possible. */
+    class MessageExtra(val refused: Boolean = false, val action: String? = null, val onAction: () -> Unit = {})
+    private val _messageExtra = MutableStateFlow(MessageExtra())
+    val messageExtra: StateFlow<MessageExtra> = _messageExtra.asStateFlow()
+
+    /** From the tap on Start until the simulation runs (reading the real location can take 10 s). */
+    private val _starting = MutableStateFlow(false)
+    val starting: StateFlow<Boolean> = _starting.asStateFlow()
+
+    /** Something the phone needs before anything can be simulated is missing. */
+    private val _needsSetup = MutableStateFlow(false)
+    val needsSetup: StateFlow<Boolean> = _needsSetup.asStateFlow()
+
+    /** Places the map should show (all of them), e.g. the step that was just opened. */
+    private val _focus = kotlinx.coroutines.flow.MutableSharedFlow<List<LatLon>>(extraBufferCapacity = 1)
+    val focus = _focus.asSharedFlow()
+
     /** Shown when the user tries to simulate without being the selected mock app. */
     private val _notMockAppDialog = MutableStateFlow(false)
     val notMockAppDialog: StateFlow<Boolean> = _notMockAppDialog.asStateFlow()
@@ -224,14 +241,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun playZone() {
         val ready = zonePlanner.status.value as? ZoneStatus.Ready
         if (ready == null) {
-            _message.value = "Finish the area first (its shape, start and end points)"
+            refuse("Finish the area first (its shape, start and end points)")
             return
         }
         startWith { alt, _ -> TrajectorySpec.Zone(ready.generated.zone, alt) }
     }
 
     private fun initZone() {
-        zone.onRefused = { showMessage(it) }
+        zone.onRefused = { refuse(it) }
         // Street zone: load roads (cache first — 0 requests if cached) whenever a closed street zone is shown,
         // and snap A/B to the nearest road once the graph exists.
         viewModelScope.launch {
@@ -286,7 +303,90 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun showTimelineOnMap(on: Boolean) {
         if (on) finishEditingSegment(apply = true) // the map can only show one of the two
         _timelineOnMap.value = on
-        if (on) setEditMode(EditMode.Explore)
+        if (on) {
+            setEditMode(EditMode.Explore)
+            val t = timelines.timeline.value
+            _focus.tryEmit(t.segments.flatMap(::placesOf) + t.anchor)
+        }
+    }
+
+    private fun placesOf(seg: com.mockroute.core.timeline.Segment): List<LatLon> = when (seg) {
+        is com.mockroute.core.timeline.Segment.Route -> listOf(seg.start, seg.end) + seg.waypoints
+        is com.mockroute.core.timeline.Segment.IndoorZone -> listOf(seg.start, seg.end) + seg.zone.vertices
+        is com.mockroute.core.timeline.Segment.StreetZone -> listOf(seg.start, seg.end) + seg.zone.vertices
+        is com.mockroute.core.timeline.Segment.Pause -> listOf(seg.start)
+    }
+
+    /** The step that was just added and never finished: Cancel removes it again. */
+    private var newStepId: String? = null
+
+    /** Adds a step and opens it at once. Returns its index if it is a pause (edited in a dialog), else null. */
+    fun addStep(kind: com.mockroute.core.timeline.SegmentKind, atStart: Boolean = false): Int? {
+        if (!timelines.startKnown) {
+            refuse("Real location unknown — tap the location button on the map first")
+            return null
+        }
+        consumeMessage() // an Undo or Continue on screen was about the trip as it was
+        if (atStart) timelines.addAtStart(kind) else timelines.add(kind)
+        val t = timelines.timeline.value
+        val i = if (atStart) 0 else t.size - 1
+        if (kind == com.mockroute.core.timeline.SegmentKind.Pause) return i
+        editSegment(i)
+        newStepId = t.segments[i].id
+        return null
+    }
+
+    /** Deletes the first or last step (the only ones that can go), with Undo. */
+    fun deleteStep(i: Int) {
+        val before = timelines.timeline.value
+        if (i == before.size - 1) timelines.removeLast() else if (i == 0) timelines.removeFirst() else return
+        val after = timelines.timeline.value
+        showUndo("Step deleted") { if (!timelines.undoTo(before, after)) refuse("Can't undo: the trip has changed since") }
+    }
+
+    /** What's still missing in the step that is open, or null if it can be finished. */
+    fun stepMissing(route: RouteEditorState, area: ZoneEditorState): String? = when (route.mode) {
+        EditMode.PointToPoint -> if (route.a != null && route.b != null && com.mockroute.core.geo.GeoMath.haversineMeters(route.a, route.b) >= 1.0) null else "Tap the map to set where this step ${if (route.lockB) "starts" else "ends"}"
+        EditMode.Streets -> if (route.waypoints.size >= 2) null else "Tap the map to add points"
+        EditMode.Indoor -> if (area.def.closed) null else "Draw the shape and close it"
+        EditMode.Explore -> null
+    }
+
+    /** True if the open step isn't as it was when it was opened (so Cancel would lose something). */
+    fun stepChanged(): Boolean {
+        val i = _editingSegment.value ?: return false
+        val seg = timelines.timeline.value.segments.getOrNull(i) ?: return false
+        return editedSegment(i, seg)?.let(::comparable) != comparable(seg)
+    }
+
+    /** Without what the editors fill in by themselves. */
+    private fun comparable(s: com.mockroute.core.timeline.Segment): com.mockroute.core.timeline.Segment {
+        fun plain(d: com.mockroute.core.zone.ZoneDefinition, a: LatLon) = d.copy(
+            roadsPolygon = emptyList(), entry = null, exit = null, vertices = if (d.vertices == listOf(a)) emptyList() else d.vertices,
+        )
+        return when (s) {
+            is com.mockroute.core.timeline.Segment.Route -> s.copy(geometry = emptyList(), geometryFor = emptyList())
+            is com.mockroute.core.timeline.Segment.IndoorZone -> s.copy(zone = plain(s.zone, s.start))
+            is com.mockroute.core.timeline.Segment.StreetZone -> s.copy(zone = plain(s.zone, s.start))
+            is com.mockroute.core.timeline.Segment.Pause -> s
+        }
+    }
+
+    /** Removes every point that isn't fixed, with Undo. */
+    fun clearRoute() {
+        val before = editor.state.value
+        val step = _editingSegment.value
+        editor.clear()
+        if (before.mode == EditMode.Streets) showUndo("Points cleared") { if (_editingSegment.value == step) editor.restore(before) }
+    }
+
+    /** Removes the area's shape, with Undo. */
+    fun clearArea() {
+        val before = zone.state.value.def
+        val step = _editingSegment.value
+        if (before.vertices.isEmpty()) return
+        zone.clear()
+        showUndo("Shape cleared") { if (_editingSegment.value == step) zone.load(before) }
     }
 
     /** Opens segment [i] in the Route or Zone editor on the map (pauses are edited in a dialog). */
@@ -294,6 +394,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         finishEditingSegment(apply = true) // keep the changes of a step that was still open
         val seg = timelines.timeline.value.segments.getOrNull(i) ?: return
         if (seg is com.mockroute.core.timeline.Segment.Pause) return
+        if (simulation.value.isActive) return refuse("Stop the current simulation first")
+        consumeMessage() // an "Undo" on screen belongs to what was open before
+        _focus.tryEmit(placesOf(seg))
         pendingStart = null // a trip still being prepared shouldn't start while a step is open
         _editingSegment.value = i // first: from here on, the editors hold the step
         savedRouteEditor = editor.state.value
@@ -344,42 +447,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun finishEditingSegment(apply: Boolean) {
         val i = _editingSegment.value ?: return
         val seg = timelines.timeline.value.segments.getOrNull(i)
-        if (apply && seg != null) {
-            val updated: com.mockroute.core.timeline.Segment? = when (seg) {
-                is com.mockroute.core.timeline.Segment.Route -> {
-                    val st = editor.state.value
-                    val traced = st.mode == EditMode.Streets
-                    val pts = if (traced) st.waypoints else listOfNotNull(st.a, st.b)
-                    val a = pts.firstOrNull() ?: seg.start
-                    val edited = seg.copy(
-                        start = a, end = pts.lastOrNull() ?: a, waypoints = pts.drop(1).dropLast(1),
-                        mode = when {
-                            !traced -> com.mockroute.core.timeline.RouteMode.PointToPoint
-                            st.snap -> com.mockroute.core.timeline.RouteMode.Streets
-                            else -> com.mockroute.core.timeline.RouteMode.FreeDraw
-                        },
-                        profile = st.profile, settings = _custom.value, // null = automatic
-                    )
-                    // Keep the route the editor actually computed (streets), so other steps can show it in grey.
-                    val routed = st.result?.takeUnless { st.loading }?.geometry?.simplify(1.0)?.points.orEmpty()
-                    val fixedStart = if (timelines.timeline.value.startFixed(i)) seg.start else edited.start
-                    val fixedEnd = if (timelines.timeline.value.endFixed(i)) seg.end else edited.end
-                    val final = edited.copy(start = fixedStart, end = fixedEnd)
-                    if (routed.size >= 2) final.copy(geometry = routed, geometryFor = final.inputs) else final.copy(geometry = emptyList(), geometryFor = emptyList())
-                }
-                is com.mockroute.core.timeline.Segment.IndoorZone, is com.mockroute.core.timeline.Segment.StreetZone -> {
-                    val d = zone.state.value.def
-                    val a = d.entry ?: seg.start
-                    val b = d.exit ?: seg.end
-                    val st = _zoneCustom.value
-                    // The kind chip may have been switched while editing: the segment type follows it.
-                    if (d.kind == com.mockroute.core.zone.ZoneKind.Indoor) com.mockroute.core.timeline.Segment.IndoorZone(seg.id, a, b, d, st, seg.seedOffset, seg.environment, seg.altitudeM)
-                    else com.mockroute.core.timeline.Segment.StreetZone(seg.id, a, b, d, st, seg.seedOffset, seg.environment, seg.altitudeM)
-                }
-                is com.mockroute.core.timeline.Segment.Pause -> null
-            }
-            updated?.let { timelines.replaceKeepingFixed(i, it) }
-        }
+        val isNew = seg != null && seg.id == newStepId
+        newStepId = null
+        consumeMessage()
+        if (apply && seg != null) editedSegment(i, seg)?.let { timelines.replaceKeepingFixed(i, it) }
+        else if (isNew) if (i == timelines.timeline.value.size - 1) timelines.removeLast() else timelines.removeFirst()
         zone.lockEntry = false
         zone.lockExit = false
         _custom.value = savedCustom
@@ -392,6 +464,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _editingSegment.value = null // last: until here the editors held the step
     }
 
+    /** Step [i] ([seg] in the trip) as it is in the editors now. */
+    private fun editedSegment(i: Int, seg: com.mockroute.core.timeline.Segment): com.mockroute.core.timeline.Segment? = when (seg) {
+        is com.mockroute.core.timeline.Segment.Route -> {
+            val st = editor.state.value
+            val traced = st.mode == EditMode.Streets
+            val pts = if (traced) st.waypoints else listOfNotNull(st.a, st.b)
+            val a = pts.firstOrNull() ?: seg.start
+            val edited = seg.copy(
+                start = a, end = pts.lastOrNull() ?: a, waypoints = pts.drop(1).dropLast(1),
+                mode = when {
+                    !traced -> com.mockroute.core.timeline.RouteMode.PointToPoint
+                    st.snap -> com.mockroute.core.timeline.RouteMode.Streets
+                    else -> com.mockroute.core.timeline.RouteMode.FreeDraw
+                },
+                profile = st.profile, settings = _custom.value, // null = automatic
+            )
+            // Keep the route the editor actually computed (streets), so other steps can show it in grey.
+            val routed = st.result?.takeUnless { st.loading }?.geometry?.simplify(1.0)?.points.orEmpty()
+            val fixedStart = if (timelines.timeline.value.startFixed(i)) seg.start else edited.start
+            val fixedEnd = if (timelines.timeline.value.endFixed(i)) seg.end else edited.end
+            val final = edited.copy(start = fixedStart, end = fixedEnd)
+            if (routed.size >= 2) final.copy(geometry = routed, geometryFor = final.inputs) else final.copy(geometry = emptyList(), geometryFor = emptyList())
+        }
+        is com.mockroute.core.timeline.Segment.IndoorZone, is com.mockroute.core.timeline.Segment.StreetZone -> {
+            val d = zone.state.value.def
+            val a = d.entry ?: seg.start
+            val b = d.exit ?: seg.end
+            val st = _zoneCustom.value
+            // The kind chip may have been switched while editing: the segment type follows it.
+            if (d.kind == com.mockroute.core.zone.ZoneKind.Indoor) com.mockroute.core.timeline.Segment.IndoorZone(seg.id, a, b, d, st, seg.seedOffset, seg.environment, seg.altitudeM)
+            else com.mockroute.core.timeline.Segment.StreetZone(seg.id, a, b, d, st, seg.seedOffset, seg.environment, seg.altitudeM)
+        }
+        is com.mockroute.core.timeline.Segment.Pause -> null
+    }
+
     /** What to start once the trip has been prepared: (from step, or an exact offset in seconds). */
     private var pendingStart: Pair<Int, Double?>? = null
 
@@ -401,18 +508,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun playTimeline(fromSegment: Int = 0, offsetS: Double? = null) {
         finishEditingSegment(apply = true)
+        if (simulation.value.isActive) return refuse("Stop the current simulation first")
+        if (_starting.value) return
         val st = timelines.plan.value as? TimelinePlanState.Planned
         val t = timelines.timeline.value
         val plan = st?.plan
         when {
-            t.size == 0 -> _message.value = "Add at least one step to the trip first"
+            t.size == 0 -> refuse("Add at least one step to the trip first")
             // A trip prepared long ago would play with the traffic of that hour.
             plan == null || plan.isStaleFor(t) || (offsetS == null && plan.startEpochS + 30 * 60 < System.currentTimeMillis() / 1000) -> {
                 pendingStart = fromSegment to offsetS
-                _message.value = "Preparing the trip…"
+                showMessage("Preparing the trip…")
                 timelines.planAll()
             }
-            !plan.playable -> _message.value = "Some steps couldn't be prepared: " + plan.segments.mapNotNull { it.error }.joinToString("; ")
+            !plan.playable -> showMessage("Some steps couldn't be prepared: " + plan.segments.mapNotNull { it.error }.joinToString("; "))
             else -> {
                 showTimelineOnMap(true) // see the trip while it plays
                 // Base altitude = the real location's (captured before mocking); steps may override it.
@@ -477,11 +586,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun runBackgroundTest() {
         val real = realLatLon()
         if (real == null) {
-            _message.value = "Real location unknown — tap the location button on the map first"
+            showMessage("Real location unknown — tap the location button on the map first")
             return
         }
         if (simulation.value.isActive) {
-            _message.value = "Stop the current simulation first"
+            refuse("Stop the current simulation first")
             return
         }
         _backgroundTest.value = "Starting…"
@@ -521,7 +630,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (pending != null && st is TimelinePlanState.Planned) {
                     pendingStart = null
                     if (st.plan.playable) playTimeline(pending.first, pending.second)
-                    else _message.value = "Some steps couldn't be prepared: " + st.plan.segments.mapNotNull { it.error }.joinToString("; ")
+                    else showMessage("Some steps couldn't be prepared: " + st.plan.segments.mapNotNull { it.error }.joinToString("; "))
                 }
             }
         }
@@ -567,7 +676,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val plan = (timelines.plan.value as? TimelinePlanState.Planned)?.plan?.takeUnless { it.isStaleFor(timelines.timeline.value) }
         val traj = plan?.trajectory(settings.value?.lastRealLocation?.altitudeM ?: 0.0)
         if (traj == null) {
-            _message.value = "Prepare the trip first"
+            refuse("Prepare the trip first")
             return@withContext null
         }
         timelineStore.exportFile(timelines.timeline.value.name, "gpx", com.mockroute.core.timeline.Gpx.write(timelines.timeline.value.name, traj, plan.startEpochS))
@@ -577,7 +686,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun readTrip(text: String): com.mockroute.core.timeline.Timeline? = try {
         com.mockroute.core.timeline.TimelineCodec.decode(text)
     } catch (e: com.mockroute.core.timeline.TimelineFormatException) {
-        _message.value = "Import failed: ${e.message}"
+        showMessage("Import failed: ${e.message}")
         null
     }
 
@@ -591,7 +700,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun playPlan() {
         val ready = planner.status.value as? PlanStatus.Ready
         if (ready == null) {
-            _message.value = "No plan yet — draw a feasible route first"
+            refuse("No plan yet — draw a feasible route first")
             return
         }
         startWith { alt, _ -> TrajectorySpec.Plan(ready.generated.geometry, ready.generated.plan, alt) }
@@ -602,6 +711,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Settings → Test routing: one short request with the current provider/key, showing the exact outcome. */
     fun testRouting() = viewModelScope.launch {
+        if (_routingTest.value == "Testing…") return@launch
         val s = settings.value ?: return@launch
         val start = realLatLon() ?: LatLon(49.41461, 8.681495)
         val end = com.mockroute.core.geo.GeoMath.destination(start, 45.0, 400.0)
@@ -623,7 +733,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearRouteCache() = viewModelScope.launch {
         routeCache.clear()
-        _message.value = "Route cache cleared"
+        showMessage("Route cache cleared")
     }
 
     init {
@@ -644,7 +754,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (s.error != null) {
                     when (s.error) {
                         SimError.NotMockApp -> _notMockAppDialog.value = true
-                        is SimError.Other -> _message.value = "Simulation failed: ${s.error.message}"
+                        is SimError.Other -> showMessage("Simulation failed: ${s.error.message}")
                     }
                     checkResumable()
                     SimulationRepository.clearError()
@@ -655,15 +765,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshSetup() {
         val accepted = settings.value?.disclaimerAccepted ?: false
-        _setup.value = SetupChecks.evaluate(getApplication(), accepted)
+        val s = SetupChecks.evaluate(getApplication(), accepted)
+        _setup.value = s
+        _needsSetup.value = !s.mockAppSelected || !s.locationPermission // the disclaimer asks by itself on Start
     }
 
     fun select(point: LatLon?) {
         _selected.value = point
     }
 
-    fun showMessage(text: String) {
+    fun showMessage(text: String) = say(text, MessageExtra())
+
+    /** Something the user tried isn't possible: says why (the phone also buzzes "no"). */
+    fun refuse(text: String) {
+        if (_message.value != text) say(text, MessageExtra(refused = true)) // e.g. a drag asks many times
+    }
+
+    /** Something was removed or stopped: one tap brings it back. */
+    private fun showUndo(text: String, action: String = "Undo", onAction: () -> Unit) = say(text, MessageExtra(action = action, onAction = onAction))
+
+    private fun say(text: String, extra: MessageExtra) {
+        _messageExtra.value = extra
         _message.value = text
+    }
+
+    fun messageAction() {
+        val extra = _messageExtra.value
+        consumeMessage()
+        extra.onAction()
     }
 
     fun consumeMessage() {
@@ -696,7 +825,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun captureNow(): RealFix? {
         if (simulation.value.isActive) return settings.value?.lastRealLocation
         if (!reader.hasPermission()) {
-            _message.value = "Location permission needed — open Settings → Check setup"
+            showMessage("Location permission needed — open Settings → Check setup")
             return settings.value?.lastRealLocation
         }
         _capturing.value = true
@@ -704,8 +833,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val fix = reader.capture()
             if (fix != null) {
                 repo.setLastRealLocation(fix)
+                LatLon(fix.lat, fix.lon).let {
+                    editor.onRealLocationKnown(it)
+                    timelines.onRealLocationKnown(it)
+                }
             } else {
-                _message.value = "Couldn't get a fresh real location (is Location on?)"
+                showMessage("Couldn't get a fresh real location (is Location on?)")
             }
             return fix ?: settings.value?.lastRealLocation
         } finally {
@@ -725,19 +858,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Common pre-flight: disclaimer, mock-app check, capture real location BEFORE mocking, then start. */
     private fun startWith(build: (altitudeM: Double, from: LatLon?) -> TrajectorySpec?) = viewModelScope.launch {
+        if (_starting.value) return@launch // a second tap while the first one is still starting
+        _starting.value = true
+        try {
+            startNow(build)
+        } finally {
+            _starting.value = false
+        }
+    }
+
+    private suspend fun startNow(build: (altitudeM: Double, from: LatLon?) -> TrajectorySpec?) {
         val ctx = getApplication<Application>()
         val s = settings.value ?: repo.current()
         if (!s.disclaimerAccepted) {
             _disclaimerDialog.value = true
-            return@launch
+            return
         }
         if (!MockAppCheck.isSelected(ctx)) {
             _notMockAppDialog.value = true
-            return@launch
+            return
         }
         if (!reader.hasPermission()) {
-            _message.value = "Grant location permission first (Settings → Check setup)"
-            return@launch
+            refuse("Grant location permission first (Settings → Check setup)")
+            return
         }
         val exact = simulation.value.takeIf { it.isActive }?.exact
         val (from, alt) = if (exact != null) {
@@ -749,17 +892,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val spec = build(alt, from)
         if (spec == null) {
-            _message.value = "Real location unknown — tap the location button and try again"
-            return@launch
+            refuse("Real location unknown — tap the location button and try again")
+            return
         }
+        val wasActive = simulation.value.isActive
         val useGms = (s.gmsMockLayer ?: gmsAvailable) && gmsAvailable
         MockLocationService.start(ctx, spec, useGms)
         _resumable.value = null
         _started.tryEmit(Unit)
         _selected.value = null
+        // Keep the button busy until the service answers (or fails).
+        if (!wasActive) kotlinx.coroutines.withTimeoutOrNull(3_000) { simulation.first { it.isActive } }
     }
 
     fun pause() = MockLocationService.pause(getApplication())
     fun resume() = MockLocationService.resume(getApplication())
-    fun stop() = MockLocationService.stop(getApplication())
+
+    fun stop() {
+        val s = simulation.value
+        MockLocationService.stop(getApplication())
+        // Stopped a trip half-way, maybe by accident: one tap goes on from there.
+        val trip = s.spec as? TrajectorySpec.Timeline
+        if (trip != null && !s.finished && s.elapsedSeconds > 5) {
+            val percent = (100 * s.elapsedSeconds / trip.trajectory.durationSeconds).toInt().coerceIn(0, 100)
+            showUndo("${I18n.tr("Trip stopped at")} $percent %", "Continue") { playTimeline(0, s.elapsedSeconds) }
+        }
+    }
 }

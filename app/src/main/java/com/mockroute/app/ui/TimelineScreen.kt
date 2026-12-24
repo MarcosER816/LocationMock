@@ -5,7 +5,12 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.key
+import com.mockroute.app.ui.theme.AppMotion
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -67,6 +72,28 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
     var altitudeEditing by remember { mutableStateOf<Int?>(null) }
     var showSave by remember { mutableStateOf(false) }
     var showLoad by remember { mutableStateOf(false) }
+    val sim by vm.simulation.collectAsStateWithLifecycle()
+    val starting by vm.starting.collectAsStateWithLifecycle()
+    /** A pause that was just added: Cancel in its dialog removes it again. */
+    var newPause by remember { mutableStateOf(false) }
+    // While something runs the trip can't change: it would no longer be the one that plays (or can be resumed).
+    val locked = sim.isActive || starting
+    val startKnown = t.anchor != com.mockroute.core.geo.LatLon(0.0, 0.0)
+
+    /** Adds a step and opens it: on the map, or its dialog if it's a pause. */
+    fun addStep(kind: SegmentKind, atStart: Boolean = false) {
+        val pause = vm.addStep(kind, atStart)
+        if (pause != null) {
+            newPause = true
+            pauseEditing = pause
+        } else if (vm.editingSegment.value != null) onEditOnMap()
+    }
+    fun edit(i: Int) {
+        if (t.segments.getOrNull(i) is Segment.Pause) pauseEditing = i else {
+            vm.editSegment(i)
+            onEditOnMap()
+        }
+    }
     val plan = (planState as? TimelinePlanState.Planned)?.plan
     val stale = plan?.isStaleFor(t) == true
     val issues = remember(t) { t.issues() }
@@ -89,9 +116,39 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
         }
     }
 
-    Scaffold { padding ->
+    Scaffold(
+        // Always in sight: the main action, or what has to be done first.
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
+                Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val unfinished = issues.firstOrNull()
+                    val planning = planState as? TimelinePlanState.Planning
+                    when {
+                        sim.isActive -> {
+                            Text("Running now. Stop it to change the trip.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Button(onClick = vm::stop, danger = true) { Text("Stop") }
+                        }
+                        planning != null -> Button(onClick = {}, busy = true, modifier = Modifier.fillMaxWidth()) {
+                            Text("${I18n.tr("Preparing step")} ${planning.segment + 1} / ${planning.of}…")
+                        }
+                        t.size == 0 -> Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) { Text("Add a step to start") }
+                        unfinished != null -> Button(onClick = { edit(unfinished.segment) }, modifier = Modifier.fillMaxWidth()) {
+                            val k = unfinished.segment
+                            Text("${I18n.tr("Finish step")} ${com.mockroute.core.timeline.Timeline.pointLabel(k)} → ${com.mockroute.core.timeline.Timeline.pointLabel(k + 1)}")
+                        }
+                        else -> Button(onClick = { vm.playTimeline(0) }, busy = starting, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (starting) "Starting…" else "Start trip")
+                        }
+                    }
+                }
+            }
+        },
+    ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp).animateContentSize(AppMotion.spec()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -111,6 +168,7 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                     Text("Start point A", style = MaterialTheme.typography.titleSmall)
                     Text(
                         when {
+                            !startKnown -> "Not known yet: tap Use my location."
                             !t.anchorIsRealLocation -> "Custom point"
                             // A trip made earlier keeps its start, wherever the phone is now.
                             real != null && GeoMath.haversineMeters(t.anchor, com.mockroute.core.geo.LatLon(real.lat, real.lon)) > 200 ->
@@ -126,11 +184,18 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { tc.anchorToRealLocation()?.let(vm::showMessage) }) { Text("Use my location") }
+                        // Fixed, or already there: nothing to do.
+                        TextButton(
+                            onClick = {
+                                if (real != null) tc.anchorToRealLocation()?.let(vm::refuse)
+                                else vm.captureRealLocation { fix -> if (fix != null) tc.anchorToRealLocation()?.let(vm::refuse) }
+                            },
+                            enabled = !locked && !t.isFixed(0) && !(startKnown && real != null && t.anchorIsRealLocation && t.anchor == com.mockroute.core.geo.LatLon(real.lat, real.lon)),
+                        ) { Text("Use my location") }
                         TextButton(onClick = {
                             vm.showTimelineOnMap(true)
                             onEditOnMap()
-                        }) { Text("Move on map") }
+                        }, enabled = !locked && startKnown && !t.isFixed(0)) { Text("Move on map") }
                     }
                 }
             }
@@ -143,22 +208,18 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                 )
             }
             // Step cards. Order is fixed (each step depends on the previous one's end point).
-            t.segments.forEachIndexed { i, seg ->
+            t.segments.forEachIndexed { i, seg -> key(seg.id) {
                 SegmentCard(
                     i, seg, t, plan, stale, issues.filter { it.segment == i },
                     modifier = Modifier,
-                    onEdit = {
-                        if (seg is Segment.Pause) pauseEditing = i else {
-                            vm.editSegment(i)
-                            onEditOnMap()
-                        }
+                    locked = locked,
+                    onEdit = { edit(i) },
+                    onDelete = if (i == 0 || i == t.size - 1) ({ vm.deleteStep(i) }) else null,
+                    onReroll = {
+                        tc.reroll(i)
+                        // The new values show at once if the trip had been prepared.
+                        if (plan != null && issues.isEmpty()) tc.planAll()
                     },
-                    onDelete = when (i) {
-                        t.size - 1 -> tc::removeLast
-                        0 -> tc::removeFirst
-                        else -> null
-                    },
-                    onReroll = { tc.reroll(i) },
                     onResetAuto = { tc.resetToAuto(i) },
                     onEnvironment = { tc.cycleEnvironment(i) },
                     onAltitude = { altitudeEditing = i },
@@ -166,20 +227,20 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                     onSnap = tc::fixSnap,
                     onConnector = tc::fixConnector,
                 )
-            }
+            } }
 
             Text("Add a step at the end (from ${com.mockroute.core.timeline.Timeline.pointLabel(t.size)})", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { tc.add(SegmentKind.Route) }) { Text("+ Route") }
-                OutlinedButton(onClick = { tc.add(SegmentKind.Indoor) }) { Text("+ Building") }
-                OutlinedButton(onClick = { tc.add(SegmentKind.Street) }) { Text("+ Streets") }
-                OutlinedButton(onClick = { tc.add(SegmentKind.Pause) }) { Text("+ Pause") }
+                OutlinedButton(onClick = { addStep(SegmentKind.Route) }, enabled = !locked && startKnown) { Text("+ Route") }
+                OutlinedButton(onClick = { addStep(SegmentKind.Indoor) }, enabled = !locked && startKnown) { Text("+ Building") }
+                OutlinedButton(onClick = { addStep(SegmentKind.Street) }, enabled = !locked && startKnown) { Text("+ Streets") }
+                OutlinedButton(onClick = { addStep(SegmentKind.Pause) }, enabled = !locked && startKnown) { Text("+ Pause") }
             }
             if (t.size > 0) {
                 Text("…or before the first step (ending at A)", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { tc.addAtStart(SegmentKind.Route) }) { Text("+ Route at start") }
-                    TextButton(onClick = { tc.addAtStart(SegmentKind.Pause) }) { Text("+ Pause at start") }
+                    TextButton(onClick = { addStep(SegmentKind.Route, atStart = true) }, enabled = !locked) { Text("+ Route at start") }
+                    TextButton(onClick = { addStep(SegmentKind.Pause, atStart = true) }, enabled = !locked) { Text("+ Pause at start") }
                 }
             }
 
@@ -194,31 +255,31 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                 TimelinePlanState.Idle -> Unit
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Button(onClick = tc::planAll, enabled = t.size > 0) { Text("Prepare trip") }
+                val canPlan = t.size > 0 && issues.isEmpty() && !locked && planState !is TimelinePlanState.Planning
+                OutlinedButton(onClick = tc::planAll, enabled = canPlan) { Text("Prepare trip") }
                 OutlinedButton(onClick = {
                     tc.rerollAll()
                     tc.planAll()
-                }, enabled = t.size > 0) { Text("Shuffle all") }
-                Button(onClick = { vm.playTimeline(0) }, enabled = t.size > 0) { Text("Start trip") }
+                }, enabled = canPlan) { Text("Shuffle all") }
                 OutlinedButton(onClick = {
                     vm.showTimelineOnMap(true)
                     onEditOnMap()
-                }) { Text("Show on map") }
+                }, enabled = startKnown) { Text("Show on map") }
             }
 
             Text("Files", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(onClick = { showSave = true }) { Text("Save as…") }
+                OutlinedButton(onClick = { showSave = true }, enabled = t.size > 0) { Text("Save as…") }
                 OutlinedButton(onClick = {
                     tc.refreshSaved()
                     showLoad = true
-                }) { Text("Load (${saved.size})") }
-                OutlinedButton(onClick = { replaceTrip(null) }) { Text("New") }
-                OutlinedButton(onClick = { scope.launch { share(context, vm.exportTimelineJson(), "application/json") } }) { Text("Export JSON") }
-                OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text("Import") }
+                }, enabled = saved.isNotEmpty() && !locked) { Text("Load (${saved.size})") }
+                OutlinedButton(onClick = { replaceTrip(null) }, enabled = t.size > 0 && !locked) { Text("New") }
+                OutlinedButton(onClick = { scope.launch { share(context, vm.exportTimelineJson(), "application/json") } }, enabled = t.size > 0) { Text("Export JSON") }
+                OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !locked) { Text("Import") }
                 OutlinedButton(
                     onClick = { scope.launch { vm.exportTimelineGpx()?.let { share(context, it, "application/gpx+xml") } } },
-                    enabled = plan?.playable == true,
+                    enabled = plan?.playable == true && !stale,
                 ) { Text("Export GPX") }
             }
         }
@@ -226,7 +287,18 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
 
     pauseEditing?.let { i ->
         val p = t.segments.getOrNull(i) as? Segment.Pause
-        if (p == null) pauseEditing = null else PauseDialog(p, onDismiss = { pauseEditing = null }) { tc.replace(i, it); pauseEditing = null }
+        if (p == null) pauseEditing = null else PauseDialog(
+            p,
+            onDismiss = {
+                pauseEditing = null
+                if (newPause) if (i == t.size - 1) tc.removeLast() else tc.removeFirst()
+                newPause = false
+            },
+        ) {
+            tc.replace(i, it)
+            pauseEditing = null
+            newPause = false
+        }
     }
     altitudeEditing?.let { i ->
         val seg = t.segments.getOrNull(i)
@@ -279,7 +351,7 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                         if (!tc.store.exists(name)) save()
                         else question = Question("Replace the saved trip?", "“${name.trim()}” ${I18n.tr("is already saved. Replace it with the current trip?")}", "Replace") { save() }
                     }
-                }) { Text("Save") }
+                }, enabled = name.isNotBlank()) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showSave = false }) { Text("Cancel") } },
         )
@@ -336,6 +408,8 @@ private fun SegmentCard(
     stale: Boolean,
     issues: List<Issue>,
     modifier: Modifier,
+    /** Something is running: the trip can't change now. */
+    locked: Boolean,
     onEdit: () -> Unit,
     onDelete: (() -> Unit)?,
     onReroll: () -> Unit,
@@ -353,6 +427,7 @@ private fun SegmentCard(
         is Segment.StreetZone -> "🏘" to "Around the streets · ${seg.zone.profile.label}"
         is Segment.Pause -> "⏸" to "Pause"
     }
+    var more by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     Card(modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val from = com.mockroute.core.timeline.Timeline.pointLabel(i)
@@ -387,15 +462,15 @@ private fun SegmentCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    if (custom) TextButton(onClick = onResetAuto) { Text("Reset to automatic") }
+                    if (custom) TextButton(onClick = onResetAuto, enabled = !locked) { Text("Reset to automatic") }
                 }
             }
             for (issue in issues) {
                 Text(issueText(issue, from, to), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 if (issue.kind == IssueKind.NotOnEdge || issue.kind == IssueKind.NotInside) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (t.canSnap(issue)) TextButton(onClick = { onSnap(issue) }) { Text("Snap to edge") }
-                        if (t.canInsertConnector(issue)) TextButton(onClick = { onConnector(issue) }) { Text("Add connector route") }
+                        if (t.canSnap(issue)) TextButton(onClick = { onSnap(issue) }, enabled = !locked) { Text("Snap to edge") }
+                        if (t.canInsertConnector(issue)) TextButton(onClick = { onConnector(issue) }, enabled = !locked) { Text("Add connector route") }
                     }
                     if (!t.canSnap(issue) && !t.canInsertConnector(issue)) {
                         Text("That point is fixed: edit the area's shape so it touches it, or delete the steps after it.", style = MaterialTheme.typography.labelSmall)
@@ -403,13 +478,18 @@ private fun SegmentCard(
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onEdit) { Text("Edit") }
-                TextButton(onClick = onReroll) { Text("Shuffle") }
-                // GPS reception for the noise model: automatic (indoor zone = indoor, others = urban) or forced.
-                TextButton(onClick = onEnvironment) { Text("GPS: ${seg.environment?.label ?: "auto"}") }
-                TextButton(onClick = onAltitude) { Text("Altitude: ${seg.altitudeM?.let { "${it.roundToInt()} m" } ?: "auto"}") }
-                TextButton(onClick = onPlayFrom, enabled = plan?.playable == true && !stale) { Text("Start from here") }
-                if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete") }
+                OutlinedButton(onClick = onEdit, enabled = !locked) { Text("Edit") }
+                TextButton(onClick = { more = !more }) { Text(if (more) "Less ▴" else "More ▾") }
+                if (onDelete != null) TextButton(onClick = onDelete, enabled = !locked) { Text("Delete") }
+            }
+            Reveal(more) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (i > 0) TextButton(onClick = onPlayFrom, enabled = plan?.playable == true && !stale && !locked) { Text("Start from here") }
+                    TextButton(onClick = onReroll, enabled = !locked) { Text("Shuffle") }
+                    // GPS reception for the noise model: automatic (indoor zone = indoor, others = urban) or forced.
+                    TextButton(onClick = onEnvironment, enabled = !locked) { Text("GPS: ${seg.environment?.label ?: "auto"}") }
+                    TextButton(onClick = onAltitude, enabled = !locked) { Text("Altitude: ${seg.altitudeM?.let { "${it.roundToInt()} m" } ?: "auto"}") }
+                }
             }
         }
     }

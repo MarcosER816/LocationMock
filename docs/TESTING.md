@@ -42,7 +42,7 @@ where they differ a lot).
 |---|---|---|---|
 | 4.1 | Car route across the city, depart tomorrow 08:00 | Longer duration, red congestion markers | |
 | 4.2 | Same route, depart 03:00 | Shorter duration, few or no markers | |
-| 4.3 | Back to 08:00 | "0 request(s), N from cache" | |
+| 4.3 | Back to 08:00, then **Details** | "0 request(s), N from cache" | |
 
 ## 5. Areas
 | # | Check | Expected | Result |
@@ -94,10 +94,26 @@ where they differ a lot).
 |---|---|---|---|
 | 9.1 | Set your own time for one route, then make a different one | The new route shows the provider's time | |
 | 9.2 | Trace: tap on the line already drawn; then long-press it | The tap adds a point; the long press shows the speed | |
-
-## 10. Not automated
-There are no Compose UI tests in CI (no emulator step is feasible in this setup): sections 1–8 are the manual
-replacement. `:core` logic is covered by unit tests that run on every push.
 | 9.3 | Tap **Shuffle** until you like the time, turn **Keep duration** on, Shuffle again | The time stays the one you saw; the speeds along the route change | |
 | 9.4 | Set an average time that doesn't match the average speed | An orange line says which speed you will really move at | |
 | 9.5 | Walk route longer than 30 km | "Not feasible… Too long", no crash | |
+
+## 10. Easier and safer to use (1.1.0)
+| # | Check | Expected | Result |
+|---|---|---|---|
+| 10.1 | Move the map somewhere, open Settings, go back | The map is exactly where you left it, at once | |
+| 10.2 | Route open → phone's Back; then Back again | First closes Route, then leaves the app | |
+| 10.3 | Map mode: tap the map, then **Be here** twice quickly | The button shows "Starting…" with a spinner; it starts once, with a small vibration | |
+| 10.4 | While it runs: tap the map, press and drag | Nothing of your route changes; Route / Trace… are hidden until you stop | |
+| 10.5 | Trace 4 points → **Clear** → **Undo** | The points come back | |
+| 10.6 | Trip → **+ Route** | The map opens at once on the new step; **Done** is off until you set the end; **Cancel** removes the step | |
+| 10.7 | Trip → **Delete** a step → **Undo** | The step comes back as it was | |
+| 10.8 | Start a trip, open ⏱ Trip | It says "Running now"; editing is off; **Stop** works | |
+| 10.9 | Stop a trip half-way → **Continue** | It goes on from the same place | |
+| 10.10 | Developer options → mock location app = Nothing, back to MockRoute | A "Set up" notice on the map; it goes away once MockRoute is selected again | |
+| 10.11 | Area → Building: close the shape, tap two walls | The first tap sets the start, the second the end | |
+| 10.12 | Watch while you place, hold and drop A or B | The marker pops, grows while held; a light vibration when picked up and dropped | |
+
+## 11. Not automated
+There are no Compose UI tests in CI (no emulator step is feasible in this setup): sections 1–10 are the manual
+replacement. `:core` logic is covered by unit tests that run on every push.

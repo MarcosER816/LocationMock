@@ -67,13 +67,17 @@ class ZoneEditor(initial: ZoneDefinition = ZoneDefinition()) {
     fun onMapTap(p: LatLon) {
         val s = _state.value
         when (s.tool) {
-            ZoneTool.Draw -> if (!s.def.closed) {
+            ZoneTool.Draw -> if (s.def.closed) onRefused?.invoke("The shape is closed. Drag a corner to change it, or tap Reopen to add more.") else {
                 // Ignore a tap on (≈ the same spot as) the previous corner: a double tap must not duplicate it.
                 val last = s.def.vertices.lastOrNull()
                 val tooClose = last != null && com.mockroute.core.geo.GeoMath.haversineMeters(last, p) < MIN_CORNER_SPACING_M
                 if (!tooClose) update { it.copy(vertices = it.vertices + p) }
             }
-            ZoneTool.Entry -> if (!lockEntry) snap(p)?.let { q -> update { it.copy(entry = q) } }
+            ZoneTool.Entry -> if (!lockEntry) snap(p)?.let { q ->
+                update { it.copy(entry = q) }
+                // The end point is what's missing now: the next tap places it.
+                if (s.def.exit == null && !lockExit) setTool(ZoneTool.Exit)
+            }
             ZoneTool.Exit -> if (!lockExit) snap(p)?.let { q -> update { it.copy(exit = q) } }
             ZoneTool.Hotspots -> moveComponent(s.selected, p)
         }
@@ -157,6 +161,9 @@ class ZoneEditor(initial: ZoneDefinition = ZoneDefinition()) {
         if (id == "v0" && !s.def.closed && s.def.vertices.size >= 3) return close()
         return null
     }
+
+    /** Whether Undo would remove a corner. */
+    fun canUndo(d: ZoneDefinition): Boolean = !d.closed && d.vertices.size > if (firstCornerLocked(d)) 1 else 0
 
     fun undoVertex() = update { if (it.closed || (firstCornerLocked(it) && it.vertices.size <= 1)) it else it.copy(vertices = it.vertices.dropLast(1)) }
 
@@ -244,6 +251,7 @@ class ZoneEditor(initial: ZoneDefinition = ZoneDefinition()) {
         val m = f.toLocal(base.mean)
         val shifted = f.toLatLon(com.mockroute.core.zone.Vec2(m.x + base.sigmaXM, m.y))
         update { it.copy(components = comps + base.copy(mean = shifted, weight = 0.5)) }
+        moveComponent(comps.size, shifted) // inside the shape
         _state.update { it.copy(selected = comps.size) }
     }
 
@@ -260,7 +268,14 @@ class ZoneEditor(initial: ZoneDefinition = ZoneDefinition()) {
         update { it.copy(components = comps.toMutableList().also { l -> l[i] = f(l[i]) }) }
     }
 
-    private fun moveComponent(i: Int, p: LatLon) = updateComponent(i) { it.copy(mean = p) }
+    /** A favourite spot outside the shape would never be visited: it stops at the edge. */
+    private fun moveComponent(i: Int, p: LatLon) {
+        val s = _state.value
+        val f = s.frame
+        val poly = s.polygon
+        val inside = if (f == null || poly == null || poly.contains(f.toLocal(p), 0.0)) p else ZonePlanner.snapToEdge(poly, f, p)
+        updateComponent(i) { it.copy(mean = inside) }
+    }
 
     fun setDwellProbability(v: Double) = update { it.copy(dwellProbability = v.coerceIn(0.0, 1.0)) }
     fun setDwellMean(v: Double) = update { it.copy(dwellMeanS = v.coerceIn(1.0, 600.0)) }

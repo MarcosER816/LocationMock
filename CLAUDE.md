@@ -80,6 +80,13 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
   and the app says so); the first plan takes exactly the provider's
   time, Shuffle samples around it. Values set by hand belong to that route: a different route is automatic again.
 - Ask before anything that would lose the user's work (replacing an unsaved trip, overwriting or deleting a saved one).
+- Removing something small (points, a shape, a step) happens at once with **Undo** in the message; so does stopping a
+  trip half-way (**Continue**).
+- What can't work is switched off or not shown, with the reason next to it; if a tap still can't do anything, say why
+  (`vm.refuse`, never silently ignore it). While a simulation runs nothing can be edited.
+- One main action per screen, always in sight (never at the end of a scroll). Every action answers at once: buttons
+  give way when pressed, slow ones show a spinner, panels and messages slide (`Reveal`), markers pop (`rememberPop`).
+- The map stays composed behind the other screens (it keeps its place); phone Back closes the topmost thing.
 - Buttons are smooth squares (use the wrappers in `ui/Widgets.kt`; never Material's pill buttons).
 - Animations: ease-OUT only, never ease-in, at most 0.1 s (`AppMotion.spec()`).
 - The map always keeps at least 50 % of the screen; bottom panels scroll inside ≤ 45 %.

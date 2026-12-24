@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-24 — 1.0.3 (contradictions removed, quieter GPS noise) — CI + release `latest-debug`. Device checklist: docs/TESTING.md (not run yet)._
+_Last updated: 2026-12-24 — 1.1.0 (easier and safer to use, animated feedback) — CI + release `latest-debug`. Device checklist: docs/TESTING.md (not run yet)._
 
 **Sections are kept as history: where two of them disagree, the one for the newest version is right.**
 
@@ -69,6 +69,39 @@ _Last updated: 2026-12-24 — 1.0.3 (contradictions removed, quieter GPS noise) 
 - The 2-hour screen-off run and the HyperOS behaviour are untested here (device only).
 - Full translation and full unit switching (see above).
 - Material component animations are stock.
+
+## 1.1.0 (easier to use, visible feedback, no dead ends, 2026-12-24)
+User request: "more intuitive, more feedback through animations, easy to do what they're meant to, not let them do what
+they aren't supposed to". New rules are in CLAUDE.md → UI rules.
+
+**Can't go wrong**
+- Starting is guarded (`MainViewModel.starting`): one start at a time, the button spins until the service answers.
+- While a simulation runs nothing can be edited: map taps only pick a place or show the speed, handles don't drag, the
+  toolbar is hidden, the trip screen is locked (its steps are what plays or resumes) with a Stop button.
+- A trip step can only be finished (**Done**) when complete; the banner says what's missing. Cancel asks if something
+  changed (`stepChanged`), and removes a step that was just added.
+- The trip bar shows the one thing to do next: Add a step / Finish step B → C / Start trip / Preparing… / Stop.
+- An unknown real location is no longer the point (0, 0): steps can't be added until the start is known
+  (`startKnown`), and it fills in by itself when the location arrives.
+- Clear and Delete step have **Undo**; stopping a trip half-way offers **Continue** (`messageExtra`).
+- Taps that can't do anything say why (`refuse`: pink message + "no" vibration). Favourite spots stay inside the area.
+- `needsSetup` is checked on every return to the app → "Set up" notice on the map.
+
+**Easier**
+- The map stays composed behind the other screens (`AppRoot`): it keeps its place and never reloads. Phone Back closes
+  the topmost thing first. Opening a step or the trip moves the camera to it (`vm.focus`).
+- Start and Shuffle are fixed under the panel's scroll (`SheetActions`). A tap in Map mode picks a place (long press
+  still works). "+ Route/Building/Streets" opens the step at once; the area's start point leads on to its end point.
+- Less on screen: no seed numbers, no second "Free draw" switch, request counters behind **Details**, a step's rarer
+  options behind **More**. Shuffling a step of a prepared trip prepares it again by itself.
+
+**Feedback (all ≤ 0.1 s, ease-out)**: buttons shrink while pressed; panels, notices, messages and screens slide
+(`Reveal`, `AppMotion.enter/exit`); markers pop and grow while held (`rememberPop`); the mocked dot glides between its
+1 Hz positions (`rememberGlide`); progress bar and time left on the simulation card; light vibrations on start, pick
+up/drop, arrival and refusals.
+
+Checked in the sandbox: `:core:test`, `:app:assembleDebug`, Robolectric tests of the view model, trip screen and panels.
+**The map screen itself can't be tested there** (native MapLibre): run TESTING.md section 10 on the phone.
 
 ## 1.0.3 (contradictions, circular logic, quieter noise, 2026-12-24)
 The user asked for a check of things that contradict each other or reason in circles, and for much less visible noise.
@@ -969,7 +1002,7 @@ list of `LatLon`.
 - The tall segment sheet covers part of the map on small screens.
 
 ## Next steps
-- Run `docs/TESTING.md` on the phone for 1.0.3 and record results there.
+- Run `docs/TESTING.md` on the phone for 1.1.0 (section 10 first) and record results there.
 - Then pick from "Remaining ideas".
 
 ## How to verify on phone (Stage 9 + 0.9.0 fixes)

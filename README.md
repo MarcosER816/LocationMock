@@ -33,7 +33,7 @@ zip that you extract first.)
 
 ## Using it
 1. On first launch, follow the setup wizard until every step is green (Settings ⚙ → **Check setup** reopens it).
-2. The map shows your real location (blue). **Long-press** anywhere → **Be here** (stay at that point) or
+2. The map shows your real location (blue). **Tap** anywhere → **Be here** (stay at that point) or
    **Walk here** (≈ 5 km/h from where you are now).
 3. Control it from the card at the bottom or the notification: **Pause / Resume / Stop**. Stop (or swiping MockRoute
    out of Recents) gives you your real location back within ~30 s.
@@ -42,7 +42,8 @@ zip that you extract first.)
 Use the toolbar at the top of the map:
 - **Route:** A starts at your location; tap the map to set B, and drag A/B to adjust. The route follows streets
   for Walk / Car / Bus.
-- **Trace:** tap point after point; each stretch is routed along the streets. **Undo** / **Clear**.
+- **Trace:** tap point after point; each stretch is routed along the streets. **Undo** / **Clear** (Clear can be
+  undone too).
 - **Draw:** the same, but with straight lines.
 
 The route is coloured by its own speeds: green = its slowest, yellow = its average, red = its fastest. A label shows the total time. The first
@@ -80,11 +81,13 @@ days; **Update streets** loads them again), and you wander only along real stree
 or on the edge and snap to the nearest street.
 
 ## Trips
-Tap **⏱** on the map to chain steps: **+ Route / + Building / + Streets / + Pause**. Points are named A, B, C…; each
+Tap **⏱ Trip** on the map to chain steps: **+ Route / + Building / + Streets / + Pause**. Each new step opens at once,
+ready to draw; **Done** takes you back to the trip. The button at the bottom always says what comes next. Points are named A, B, C…; each
 step starts where the previous one ends, and those shared points are fixed (only the first and last point move;
 steps are added or deleted only at the start or the end). The first point A is your real location. Speed and time are
 automatic for every step unless you set them. **Start trip** prepares everything and runs the whole day in one go;
-the notification shows the current step, and **Skip** (**Next step** in the notification) jumps ahead. **Save as…** and **Load** keep trips on the phone;
+the notification shows the current step, and **Next step** jumps ahead. While it runs the trip can't be changed; if you stop it
+half-way, **Continue** goes on from there. **Save as…** and **Load** keep trips on the phone;
 **Export JSON / Import** move them between phones, and **Export GPX** saves the planned track.
 
 If a trip is interrupted (for example, the phone closed the app), the map offers **Resume trip** when you come back.

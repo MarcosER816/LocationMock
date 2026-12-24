@@ -200,7 +200,7 @@ private fun RoutingSettings(vm: MainViewModel) {
     )
     val test by vm.routingTest.collectAsStateWithLifecycle()
     Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = vm::testRouting) { Text("Test routing") }
+        OutlinedButton(onClick = vm::testRouting, enabled = test != "Testing…") { Text("Test routing") }
         test?.let { Text(it, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodySmall) }
     }
     Text(

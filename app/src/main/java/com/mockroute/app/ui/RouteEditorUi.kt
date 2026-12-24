@@ -3,6 +3,7 @@ package com.mockroute.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -106,7 +107,6 @@ fun SegmentSheet(
     onProfile: (RoutingProfile) -> Unit,
     onUndo: () -> Unit,
     onClear: () -> Unit,
-    onSnap: (Boolean) -> Unit,
     onPick: (Endpoint) -> Unit,
     onUseRealA: () -> Unit,
     onStartAtReal: () -> Unit,
@@ -114,7 +114,9 @@ fun SegmentSheet(
     plan: com.mockroute.core.plan.SegmentPlanSettings?,
     onOpenPlan: () -> Unit,
     planStatus: PlanStatus,
-    seed: Long,
+    starting: Boolean,
+    /** A trip step is open: it starts with its trip, and "Done" is above. */
+    inTrip: Boolean,
     lockTime: Boolean,
     onReroll: () -> Unit,
     onLockTime: (Boolean) -> Unit,
@@ -132,7 +134,10 @@ fun SegmentSheet(
         elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
     ) {
         // Scrolls inside the bottom area so the map keeps at least half of the screen.
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.weight(1f, fill = false).animateContentSize(com.mockroute.app.ui.theme.AppMotion.spec()).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             // Summary line.
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -170,8 +175,10 @@ fun SegmentSheet(
             when (state.mode) {
                 EditMode.PointToPoint -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (!state.lockA) {
-                        OutlinedButton(onClick = { onPick(Endpoint.A) }) {
-                            Text(if (state.pickTarget == Endpoint.A) "Tap map for A…" else "Move A")
+                        val picking = state.pickTarget == Endpoint.A
+                        // Tapped again: B is next, as usual.
+                        if (state.a != null && !state.lockB) OutlinedButton(onClick = { onPick(if (picking) Endpoint.B else Endpoint.A) }) {
+                            Text(if (picking) "Tap map for A…" else "Move A")
                         }
                         if (!state.aIsRealLocation) TextButton(onClick = onUseRealA) { Text("A = my location") }
                     }
@@ -190,13 +197,9 @@ fun SegmentSheet(
                 }
                 EditMode.Streets -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(onClick = onUndo, enabled = state.waypoints.isNotEmpty()) { Text("Undo") }
-                        OutlinedButton(onClick = onClear, enabled = state.waypoints.isNotEmpty()) { Text("Clear") }
+                        OutlinedButton(onClick = onUndo, enabled = state.canUndo) { Text("Undo") }
+                        OutlinedButton(onClick = onClear, enabled = state.canClear) { Text("Clear") }
                         if (state.waypoints.isEmpty()) TextButton(onClick = onStartAtReal) { Text("Start at my location") }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Free draw (no snapping)", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = !state.snap, onCheckedChange = { onSnap(!it) })
                     }
                 }
                 EditMode.Explore, EditMode.Indoor -> Unit
@@ -232,7 +235,7 @@ fun SegmentSheet(
                     is PlanStatus.Ready -> {
                         val g = planStatus.generated
                         Text(
-                            "Plan: ${g.label} · seed ${seed % 10000}",
+                            "${I18n.tr("Plan")}: ${g.label}",
                             style = MaterialTheme.typography.titleSmall,
                         )
                         g.plan.warning?.let {
@@ -240,12 +243,8 @@ fun SegmentSheet(
                         }
                         SpeedOverTimeChart(g.plan, g.scale, Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = onReroll) { Text("Shuffle") }
                             Text("Keep duration", style = MaterialTheme.typography.bodyMedium)
                             Switch(checked = lockTime, onCheckedChange = onLockTime)
-                        }
-                        Button(onClick = onPlayPlan, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) {
-                            Text("Start")
                         }
                     }
                     PlanStatus.Generating -> Text("Generating plan…", style = MaterialTheme.typography.bodySmall)
@@ -258,6 +257,22 @@ fun SegmentSheet(
                 }
             }
         }
+        // Always in sight, below the part that scrolls.
+        SheetActions(
+            visible = result != null && result.geometry.size >= 2,
+            ready = planStatus is PlanStatus.Ready && !state.loading, starting = starting, inTrip = inTrip, onShuffle = onReroll, onStart = onPlayPlan,
+        )
+    }
+}
+
+/** Shuffle + Start, fixed at the bottom of a sheet. */
+@Composable
+internal fun SheetActions(visible: Boolean, ready: Boolean, starting: Boolean, inTrip: Boolean, onShuffle: () -> Unit, onStart: () -> Unit) {
+    Reveal(visible) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onShuffle, enabled = ready && !starting, modifier = if (inTrip) Modifier.weight(1f) else Modifier) { Text("Shuffle") }
+            if (!inTrip) Button(onClick = onStart, enabled = ready, busy = starting, modifier = Modifier.weight(1f)) { Text(if (starting) "Starting…" else "Start") }
+        }
     }
 }
 
@@ -266,8 +281,8 @@ private fun fmtSpeedRange(p: com.mockroute.core.plan.SegmentPlanSettings) =
 
 private fun hint(s: RouteEditorState): String = when (s.mode) {
     EditMode.PointToPoint -> when {
-        s.a == null -> "Tap “Move A”, then tap the map to set the start"
-        s.b == null -> "Tap the map to set B (drag A/B to adjust)"
+        s.a == null || (s.pickTarget == Endpoint.A && !s.loading) -> "Tap the map to set the start"
+        s.b == null || com.mockroute.core.geo.GeoMath.haversineMeters(s.a, s.b) < 1.0 -> "Tap the map to set where to go"
         else -> "Routing…"
     }
     EditMode.Streets -> when {

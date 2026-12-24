@@ -3,7 +3,11 @@ package com.mockroute.app.ui
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.graphics.graphicsLayer
+import com.mockroute.app.ui.theme.AppMotion
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -77,7 +81,8 @@ fun SetupWizardScreen(vm: MainViewModel, onDone: () -> Unit) {
         ) {
             Text("Set up MockRoute", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Each step checks itself live. Come back here after changing a setting.",
+                if (status.requiredOk) "Ready: everything needed is done."
+                else "Do the ones marked “!”, from top to bottom. Each one turns green by itself when you come back.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -100,7 +105,8 @@ fun SetupWizardScreen(vm: MainViewModel, onDone: () -> Unit) {
                 state = if (status.mockAppSelected) Check.Ok else Check.Missing,
                 body = "Settings → Additional settings → Developer options → Select mock location app → MockRoute",
             ) {
-                Button(onClick = { SetupIntents.openDeveloperOptions(context) }) { Text("Open Developer options") }
+                // Pointless until the developer options exist (step 1).
+                if (!status.mockAppSelected) Button(onClick = { SetupIntents.openDeveloperOptions(context) }, enabled = status.developerOptions) { Text("Open Developer options") }
             }
 
             StepCard(
@@ -191,8 +197,10 @@ private fun StepCard(
         Check.Missing -> Color(0xFFD93025) to "!"
         Check.Info -> Color(0xFF5F6368) to "i"
     }
+    val badge by animateColorAsState(badgeColor, AppMotion.spec(), label = "badge")
+    val pop = rememberPop(state.takeIf { it == Check.Ok })
     Card(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().animateContentSize(AppMotion.spec()),
         colors = CardDefaults.cardColors(
             containerColor = if (state == Check.Ok) MaterialTheme.colorScheme.surfaceContainerLow
             else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -200,7 +208,7 @@ private fun StepCard(
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = CircleShape, color = badgeColor, modifier = Modifier.size(28.dp)) {
+                Surface(shape = CircleShape, color = badge, modifier = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }.size(28.dp)) {
                     Text(
                         badgeText,
                         color = Color.White,

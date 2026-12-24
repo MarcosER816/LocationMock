@@ -55,6 +55,7 @@ fun TrafficRow(
     cacheInfo: String = "",
 ) {
     var picking by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(onClick = {}, label = { Text("Traffic: TomTom (historic)") })
@@ -66,11 +67,7 @@ fun TrafficRow(
             TextButton(onClick = { picking = true }) {
                 Text("Depart ${clock(departureEpochS.toDouble())} ${dayLabel(departureEpochS)}")
             }
-            Text(
-                "TomTom today: $requestsToday / 2,500",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            TextButton(onClick = { details = !details }) { Text(if (details) "Details ▴" else "Details ▾") }
         }
         when (status) {
             is TrafficStatus.Ready -> {
@@ -88,10 +85,8 @@ fun TrafficRow(
                     )
                 }
                 Text(
-                    "${a.requestsMade} request(s), ${a.cacheHits} from cache · ${a.match.label}" +
-                        if (a.worst.isNotEmpty()) " · ${a.worst.size} congestion point(s) marked" else " · no notable congestion",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (a.worst.isNotEmpty()) "${a.worst.size} ${I18n.tr("slow spot(s) marked on the map")}" else "No notable congestion",
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
             is TrafficStatus.NoKey -> Text(status.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -99,8 +94,14 @@ fun TrafficRow(
             TrafficStatus.Off -> Unit
             TrafficStatus.Loading -> Text("Fetching typical traffic (≤ ${TrafficPlanner.MAX_REQUESTS_PER_PLAN} requests)…", style = MaterialTheme.typography.bodySmall)
         }
-        if (cacheInfo.isNotEmpty() && status !is TrafficStatus.Off) {
-            Text(cacheInfo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // For checking that nothing is fetched twice; of no use while planning.
+        Reveal(details && status !is TrafficStatus.NoKey) {
+            val asked = (status as? TrafficStatus.Ready)?.analysis?.let { "${it.requestsMade} request(s), ${it.cacheHits} from cache · ${it.match.label}" }
+            Text(
+                listOfNotNull(asked, "TomTom today: $requestsToday / 2,500", cacheInfo.ifEmpty { null }).joinToString("\n"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
     if (picking) DeparturePicker(departureEpochS, onDismiss = { picking = false }) {

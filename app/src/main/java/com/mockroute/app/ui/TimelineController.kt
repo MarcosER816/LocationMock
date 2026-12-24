@@ -88,6 +88,21 @@ class TimelineController(
 
     private fun newId() = UUID.randomUUID().toString().take(8)
 
+    /** False until the real location (or a chosen point) is known: (0, 0) isn't a place to start a trip from. */
+    val startKnown: Boolean get() = _timeline.value.anchor != LatLon(0.0, 0.0)
+
+    /** The real location has just been read: an empty trip that had no start yet starts there. */
+    fun onRealLocationKnown(p: LatLon) {
+        if (loaded.isCompleted && !startKnown && _timeline.value.size == 0) edit { it.setAnchor(p, true) }
+    }
+
+    /** Undo: back to [before], unless something else changed since ([after]). */
+    fun undoTo(before: Timeline, after: Timeline): Boolean {
+        if (_timeline.value != after) return false
+        _timeline.value = before
+        return true
+    }
+
     // ---- edits ----------------------------------------------------------------------------------
 
     /** Stage 8.1: steps are added/removed only at the ends; order is fixed; shared points can't move. */

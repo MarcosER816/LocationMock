@@ -1,6 +1,9 @@
 package com.mockroute.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
+import com.mockroute.app.ui.theme.AppMotion
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -161,9 +164,13 @@ private fun FeasibilityBanner(
 ) {
     val result = remember(d, p) { feasibility(p) }
     val ok = result.feasible
+    val container by animateColorAsState(
+        if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer, AppMotion.spec(), label = "feasible",
+    )
     Card(
+        Modifier.fillMaxWidth().animateContentSize(AppMotion.spec()),
         colors = CardDefaults.cardColors(
-            containerColor = if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+            containerColor = container,
             contentColor = if (ok) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer,
         ),
     ) {

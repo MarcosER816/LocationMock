@@ -1,26 +1,37 @@
 package com.mockroute.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mockroute.app.setup.SetupIntents
+import com.mockroute.app.ui.theme.AppMotion
 import kotlinx.coroutines.delay
 
 private enum class Screen { Onboarding, Map, Wizard, Settings, Plan, Timeline }
@@ -49,58 +60,92 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
         vm.started.collect { if (screen == Screen.Timeline) screen = Screen.Map }
     }
 
-    when (screen) {
-        Screen.Onboarding -> OnboardingScreen(onDone = {
-            vm.finishOnboarding()
-            screen = if (loaded.wizardCompleted) Screen.Map else Screen.Wizard
-        })
-        Screen.Wizard -> {
-            BackHandler(enabled = loaded.wizardCompleted) { screen = Screen.Map }
-            SetupWizardScreen(vm, onDone = {
-                vm.completeWizard()
-                screen = Screen.Map
-            })
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(Unit) { vm.started.collect { haptics.performHapticFeedback(HapticFeedbackType.Confirm) } }
+
+    // The map is created once and stays behind the other screens: coming back to it is instant and it keeps its place.
+    var mapOpened by rememberSaveable { mutableStateOf(false) }
+    if (screen == Screen.Map) mapOpened = true
+    val onMap = screen == Screen.Map
+    if (mapOpened) {
+        Box(if (onMap) Modifier else Modifier.clearAndSetSemantics {}) {
+            MapScreen(
+                vm,
+                onOpenSettings = { screen = Screen.Settings },
+                onOpenPlan = { screen = Screen.Plan },
+                onOpenTimeline = { screen = Screen.Timeline },
+                onOpenSetup = { screen = Screen.Wizard },
+                active = onMap,
+            )
         }
-        Screen.Settings -> {
-            BackHandler { screen = Screen.Map }
-            SettingsScreen(vm, onBack = { screen = Screen.Map }, onCheckSetup = { screen = Screen.Wizard })
-        }
-        Screen.Plan -> {
-            BackHandler { screen = Screen.Map }
-            PlanScreen(vm, onBack = { screen = Screen.Map }, indoor = editorState.mode == EditMode.Indoor)
-        }
-        Screen.Timeline -> {
-            BackHandler { screen = Screen.Map }
-            TimelineScreen(vm, onBack = { screen = Screen.Map }, onEditOnMap = { screen = Screen.Map })
-        }
-        Screen.Map -> MapScreen(
-            vm,
-            onOpenSettings = { screen = Screen.Settings },
-            onOpenPlan = { screen = Screen.Plan },
-            onOpenTimeline = { screen = Screen.Timeline },
-        )
-        null -> Unit
     }
-    // The map shows messages above its own panels; every other screen shows them at the bottom.
-    if (screen != Screen.Map) {
-        Box(Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) { MessageBar(vm) }
+    val kept = rememberSaveableStateHolder() // each screen keeps its scroll position
+    AnimatedContent(
+        targetState = screen,
+        transitionSpec = { (AppMotion.enter togetherWith AppMotion.exit).using(null) },
+        label = "screen",
+    ) { shown ->
+        if (shown != null) kept.SaveableStateProvider(shown.name) {
+            when (shown) {
+                Screen.Onboarding -> OnboardingScreen(onDone = {
+                    vm.finishOnboarding()
+                    screen = if (loaded.wizardCompleted) Screen.Map else Screen.Wizard
+                })
+                Screen.Wizard -> {
+                    BackHandler(enabled = loaded.wizardCompleted) { screen = Screen.Map }
+                    SetupWizardScreen(vm, onDone = {
+                        vm.completeWizard()
+                        screen = Screen.Map
+                    })
+                }
+                Screen.Settings -> {
+                    BackHandler { screen = Screen.Map }
+                    SettingsScreen(vm, onBack = { screen = Screen.Map }, onCheckSetup = { screen = Screen.Wizard })
+                }
+                Screen.Plan -> {
+                    BackHandler { screen = Screen.Map }
+                    PlanScreen(vm, onBack = { screen = Screen.Map }, indoor = editorState.mode == EditMode.Indoor)
+                }
+                Screen.Timeline -> {
+                    BackHandler { screen = Screen.Map }
+                    TimelineScreen(vm, onBack = { screen = Screen.Map }, onEditOnMap = { screen = Screen.Map })
+                }
+                Screen.Map -> Box(Modifier.fillMaxSize()) // see-through: the map is behind
+            }
+        }
+    }
+    // The map shows messages above its own panels; every other screen shows them at the bottom (above the trip's bar).
+    if (!onMap) {
+        Box(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = if (screen == Screen.Timeline) 96.dp else 0.dp), contentAlignment = Alignment.BottomCenter) { MessageBar(vm) }
     }
 
     CommonDialogs(vm)
 }
 
-/** The app's short messages: they go away by themselves (long ones stay longer) or with OK. */
+/**
+ * The app's short messages: they slide in, and go away by themselves (long ones stay longer) or with their button.
+ * "Not possible" ones are pink and buzz; ones about something that was removed offer Undo.
+ */
 @Composable
 internal fun MessageBar(vm: MainViewModel) {
     val message by vm.message.collectAsStateWithLifecycle()
-    message?.let { msg ->
-        LaunchedEffect(msg) {
-            delay(3000L + 50L * msg.length)
-            vm.consumeMessage()
-        }
+    val extra by vm.messageExtra.collectAsStateWithLifecycle()
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(message, extra) {
+        val msg = message ?: return@LaunchedEffect
+        if (extra.refused) haptics.performHapticFeedback(HapticFeedbackType.Reject)
+        delay(3000L + 50L * msg.length + if (extra.action != null) 3000L else 0L)
+        vm.consumeMessage()
+    }
+    Reveal(message) { msg ->
         Snackbar(
-            modifier = Modifier.padding(12.dp),
-            action = { TextButton(onClick = vm::consumeMessage) { Text("OK") } },
+            modifier = Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            containerColor = if (extra.refused) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.inverseSurface,
+            contentColor = if (extra.refused) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.inverseOnSurface,
+            action = {
+                if (extra.action != null) FilledTonalButton(onClick = vm::messageAction) { Text(extra.action!!) }
+                else TextButton(onClick = vm::consumeMessage) { Text("OK", color = if (extra.refused) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primaryContainer) }
+            },
         ) { Text(msg) }
     }
 }

@@ -50,6 +50,10 @@ data class RouteEditorState(
     /** True while a trip step is open: switching Route ↔ Trace/Draw then carries its points over. */
     val inTrip: Boolean = false,
 ) {
+    /** Whether Undo / Clear would remove anything (fixed points always stay). */
+    val canUndo: Boolean get() = TraceEdits.undo(waypoints, lockA, lockB) != waypoints
+    val canClear: Boolean get() = TraceEdits.clear(waypoints, lockA, lockB) != waypoints
+
     val loading: Boolean get() = if (mode == EditMode.PointToPoint) p2pLoading else legs.any { it.result == null }
 
     /** The current segment's route (for streets: all finished legs joined). */
@@ -105,8 +109,8 @@ class RouteEditor(
 
     private fun currentSettings() = settings() ?: AppSettings()
 
-    /** The point the next tap sets: B, unless B is fixed and A isn't. */
-    private fun nextPick(s: RouteEditorState) = if (s.lockB && !s.lockA) Endpoint.A else Endpoint.B
+    /** The point the next tap sets: B, unless there's no A yet, or B is fixed and A isn't. */
+    private fun nextPick(s: RouteEditorState) = if (!s.lockA && (s.a == null || s.lockB)) Endpoint.A else Endpoint.B
 
     fun setMode(mode: EditMode, realLocation: LatLon?) {
         val s = _state.value
@@ -120,8 +124,7 @@ class RouteEditor(
                 EditMode.PointToPoint -> it.copy(
                     mode = mode,
                     a = if (it.aIsRealLocation || it.a == null) realLocation ?: it.a else it.a,
-                    pickTarget = nextPick(it),
-                )
+                ).let { n -> n.copy(pickTarget = nextPick(n)) }
                 else -> it.copy(mode = mode)
             }
         }
@@ -173,7 +176,7 @@ class RouteEditor(
     fun setEndpoint(which: Endpoint, p: LatLon) = _state.update {
         if ((which == Endpoint.A && it.lockA) || (which == Endpoint.B && it.lockB)) return@update it
         when (which) {
-            Endpoint.A -> it.copy(a = p, aIsRealLocation = false, pickTarget = nextPick(it))
+            Endpoint.A -> it.copy(a = p, aIsRealLocation = false).let { n -> n.copy(pickTarget = nextPick(n)) }
             Endpoint.B -> it.copy(b = p, pickTarget = nextPick(it))
         }
     }
@@ -181,7 +184,13 @@ class RouteEditor(
     fun pickNext(which: Endpoint) = _state.update { if (which == Endpoint.A && it.lockA) it else it.copy(pickTarget = which) }
 
     fun useRealLocationAsA(real: LatLon?) {
-        if (real != null) _state.update { if (it.lockA) it else it.copy(a = real, aIsRealLocation = true) }
+        if (real != null) _state.update { if (it.lockA) it else it.copy(a = real, aIsRealLocation = true).let { n -> n.copy(pickTarget = nextPick(n)) } }
+    }
+
+    /** The real location arrived after the user had already opened Route: it becomes A if A is still empty. */
+    fun onRealLocationKnown(real: LatLon) {
+        val s = _state.value
+        if (!s.inTrip && s.mode == EditMode.PointToPoint && s.a == null) useRealLocationAsA(real)
     }
 
     // ---- street-by-street ----------------------------------------------------------------------

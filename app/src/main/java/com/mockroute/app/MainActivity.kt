@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // E.g. back from Developer options after MockRoute had been deselected in the middle of a trip.
         vm.checkResumable()
+        vm.refreshSetup()
     }
 
     override fun onNewIntent(intent: Intent) {
