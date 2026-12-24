@@ -81,11 +81,11 @@ interface TrafficProvider {
     suspend fun profile(route: RouteGeometry, departureEpochS: Long, mode: TrafficMode): SpeedProfileSample
 }
 
-/** Traffic failures with user-facing messages (no key → manual Stage 4 mode). */
+/** Traffic failures with user-facing messages (the automatic time then comes from the route provider). */
 sealed class TrafficException(val userMessage: String, cause: Throwable? = null) : Exception(userMessage, cause) {
-    class MissingKey(p: String) : TrafficException("Traffic needs a $p API key (Settings → Traffic). Using manual speed & time.")
-    class Unauthorized(p: String) : TrafficException("$p rejected the API key. Check it in Settings → Traffic.")
-    class QuotaExceeded(p: String) : TrafficException("$p daily quota used up (or rate limited). Try later; manual speed & time still work.")
+    class MissingKey(p: String) : TrafficException("Traffic needs a $p API key (Settings → Traffic (Car/Bus)). Without it, the time comes from the route provider.")
+    class Unauthorized(p: String) : TrafficException("$p rejected the API key. Check it in Settings → Traffic (Car/Bus).")
+    class QuotaExceeded(p: String) : TrafficException("$p daily quota used up (or rate limited). Until then, the time comes from the route provider.")
     class NoRoute(p: String, detail: String?) : TrafficException("$p couldn't follow this route${detail?.let { ": $it" } ?: ""}.")
 
     /** TomTom couldn't rebuild OUR path from supporting points (CANNOT_RESTORE_BASEROUTE / MAP_MATCHING_FAILURE). */

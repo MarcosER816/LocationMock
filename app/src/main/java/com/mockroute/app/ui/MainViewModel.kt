@@ -137,14 +137,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         editor.setProfile(p)
     }
 
+    /** Where the automatic values of the current route come from (null without a route). */
+    val automatic: StateFlow<com.mockroute.core.plan.AutoSettings.Result?> = combine(routeForPlan, traffic.status) { _, _ -> automaticResult() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private fun automaticPlan(): SegmentPlanSettings =
+        automaticResult()?.settings ?: SegmentPlanSettings.defaults(editor.state.value.profile, 1000.0)
+
     /** Data-driven values for the current route (see AutoSettings): traffic → the router's own time → standard speed. */
-    private fun automaticPlan(): SegmentPlanSettings {
+    private fun automaticResult(): com.mockroute.core.plan.AutoSettings.Result? {
         val st = editor.state.value
-        val g = st.result?.geometry ?: return SegmentPlanSettings.defaults(st.profile, 1000.0)
+        val g = st.result?.geometry?.takeIf { it.size >= 2 && it.lengthM >= 1.0 } ?: return null
         val analysis = (traffic.status.value as? TrafficStatus.Ready)?.takeIf { it.geometry == g }?.analysis
         return com.mockroute.core.plan.AutoSettings.forRoute(
             st.profile, g.lengthM, st.result?.durationS, System.currentTimeMillis() / 1000 + 60, java.time.ZoneId.systemDefault(), analysis,
-        ).settings
+        )
     }
 
     private fun initPlan() {
@@ -217,7 +224,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun playZone() {
         val ready = zonePlanner.status.value as? ZoneStatus.Ready
         if (ready == null) {
-            _message.value = "Finish the zone first (shape, A and B on the edge)"
+            _message.value = "Finish the area first (its shape, start and end points)"
             return
         }
         startWith { alt, _ -> TrajectorySpec.Zone(ready.generated.zone, alt) }

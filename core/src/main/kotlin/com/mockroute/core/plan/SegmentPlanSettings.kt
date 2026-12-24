@@ -27,6 +27,12 @@ data class GammaSetting(
         else BoundedGamma.withMean(lo, hi, k, c)
     }
 
+    /**
+     * The value to use when nothing is drawn at random: exactly the mean that was set. (A gamma squeezed against its
+     * upper limit can't always reach that mean, so the distribution's own mean may be lower.)
+     */
+    fun typical(): Double = if (centerKind == CenterKind.Mean && hi > lo) center.coerceIn(lo, hi) else distribution().mean
+
     /** New range; the centre is kept if still inside, else moved to the middle. */
     fun withRange(newLo: Double, newHi: Double): GammaSetting {
         val l = minOf(newLo, newHi)
@@ -55,6 +61,20 @@ data class SegmentPlanSettings(
 
     fun feasibility(distanceM: Double): Feasibility.Result =
         Feasibility.check(distanceM, vMax, tMax, vMin, tMin, aMaxMps2)
+
+    /**
+     * Speed and time say the same thing twice (speed = distance / time), so hand-set averages can contradict each
+     * other. The time wins, as far as the speed range allows. Returns the average speed that results (m/s) when it is
+     * more than 25 % away from the one that was set, else null.
+     */
+    fun paceConflict(distanceM: Double): Double? {
+        val wanted = speed.typical()
+        if (distanceM <= 0 || wanted <= 0 || !feasibility(distanceM).feasible) return null
+        val slowest = if (vMin > 0) distanceM / vMin else Double.POSITIVE_INFINITY
+        val t = time.typical().coerceAtMost(slowest).coerceAtLeast(Feasibility.tMinPhys(distanceM, vMax, aMaxMps2))
+        val real = distanceM / t
+        return real.takeIf { it > wanted * 1.25 || it < wanted / 1.25 }
+    }
 
     /** Applies a coupled-slider result: new v_max/t_max, keeping v_min ≤ v_max and t_min ≤ t_max. */
     fun applyCoupled(c: CoupledSliders): SegmentPlanSettings = copy(

@@ -1,6 +1,8 @@
 # Handoff
 
-_Last updated: 2026-12-24 — 1.0.2 (whole-app bug audit) — CI + release `latest-debug`. Device checklist: docs/TESTING.md (not run yet)._
+_Last updated: 2026-12-24 — 1.0.3 (contradictions removed, quieter GPS noise) — CI + release `latest-debug`. Device checklist: docs/TESTING.md (not run yet)._
+
+**Sections are kept as history: where two of them disagree, the one for the newest version is right.**
 
 ## Done
 ### Stage 10 — polish and reliability (1.0.0)
@@ -68,6 +70,28 @@ _Last updated: 2026-12-24 — 1.0.2 (whole-app bug audit) — CI + release `late
 - Full translation and full unit switching (see above).
 - Material component animations are stock.
 
+## 1.0.3 (contradictions, circular logic, quieter noise, 2026-12-24)
+The user asked for a check of things that contradict each other or reason in circles, and for much less visible noise.
+- **Noise:** Realistic never leaves the true path by more than 1 m (`NoiseSettings.MAX_ERROR_M`), no jumps, no missed
+  fixes; Light half; the old Realistic is now Heavy. See "Stage 9: noise parameters" below. With noise Off every place
+  reports the same accuracy (5 m).
+- **Provider's time vs. the 100 km/h and 6 h limits:** `AutoSettings.forRoute` threw an exception for routes that can't
+  be done in 6 h (e.g. walking 40 km). Now the settings are simply not feasible, and `Result.limited` tells the UI
+  that the time isn't the provider's.
+- **Crossing waits** were added to the time of single walks, which never stop at crossings. Only trip steps now
+  (`crossings = true`).
+- **Average speed vs. average time** (speed = distance / time, so both can't be free): the time decides, and
+  `SegmentPlanSettings.paceConflict` makes the screen say so.
+- **Colours:** yellow is the plan's own average, not the average of the settings.
+- **Keep duration** now keeps the time on screen (it used to jump to the average time).
+- **First plan** uses exactly the mean that was set (`GammaSetting.typical()`), in trips also for values set by hand.
+- **Circle in trips:** the speed at a join depended on a step's automatic values, which depend on when it starts, which
+  depends on that speed. It's now the standard speed of the hour (`TimelinePlanner.boundarySpeed`).
+- **Texts:** where automatic values come from (traffic / provider / standard speed) is said truthfully; no v_min/t_max
+  or "zone" in messages; the traffic row hides the departure time without a TomTom key; a trip's start says when it's an
+  old real location; the pause sliders keep shortest ≤ typical ≤ longest.
+- Tests: `ConsistencyTest`, `GpsNoiseTest.realisticStaysWithinAMetre`.
+
 ## 1.0.2 (whole-app audit, 2026-12-24)
 The user asked to check the whole app for bugs or misconceptions; everything found was fixed.
 - **Speed & time:** `MainViewModel._custom` (null = automatic) replaces the persisted plan. Hand-set values belong to
@@ -113,7 +137,7 @@ The user asked to check the whole app for bugs or misconceptions; everything fou
   In trips, walking plans still stop at crossings, inside the provider's total time (single routes have no crossings).
 - **First plan = exactly the provider's time:** a route's first plan uses the time mean itself (`lockTime`); **Shuffle**
   then samples around it. Standalone routes: `PlanController.shuffledFor`. Trips: a route step with
-  `seedOffset == 0` in a trip that was never "Shuffle all"-ed (`seedBase == 1`), only when its settings are automatic.
+  `seedOffset == 0` in a trip that was never "Shuffle all"-ed (`seedBase == 1`).
 
 ## Remaining ideas
 - **GPX import** (turn a recorded track into a route step).
@@ -426,39 +450,33 @@ optional API-key secrets → BuildConfig.
   wasn't reported; ask for it if performance comes up.
 
 ## Stage 9: noise parameters and tuning guide
-**Defaults (Realistic), per environment** (`NoiseSettings.params(env)`):
+_(values of 1.0.3)_ **Per environment** (`NoiseSettings.params(env)`):
 
-| | σ per axis | τ | accuracy range | multipath | missed fixes |
-|---|---|---|---|---|---|
-| Open sky | 2.5 m | 30 s | 3–8 m | none | 0 |
-| Urban | 6 m | 20 s | 6–20 m | 12 / h (1 per 5 min) | 0.5 % |
-| Indoor | 12 m | 10 s | 15–50 m | 20 / h | 3 % |
+| Preset | Environment | σ per axis | never more than | τ | typical accuracy | multipath | missed fixes |
+|---|---|---|---|---|---|---|---|
+| Realistic (default) | Open sky | 0.25 m | 1 m | 30 s | 3.5 m | none | 0 |
+| | Urban | 0.35 m | 1 m | 30 s | 4.5 m | none | 0 |
+| | Indoor | 0.4 m | 1 m | 30 s | 7 m | none | 0 |
+| Heavy | Open sky | 2.5 m | 8 m | 30 s | 3.8 m | none | 0 |
+| | Urban | 6 m | 20 m | 20 s | 9 m | 12 / h | 0.5 % |
+| | Indoor | 12 m | 40 m | 10 s | 18 m | 20 / h | 3 % |
 
-**Presets:** Light = σ and accuracy × 0.5, no multipath, half the missed fixes. Heavy = × 1.7, multipath × 2.5,
-missed × 2. The per-environment sliders multiply σ and the accuracy range on top (0.25–3).
+Light = half the error of Realistic, same accuracy. The per-environment sliders (0.25–3) multiply the error and its
+limit; the accuracy only grows with them.
 
 **Model:**
-- Horizontal error per axis: e = σ·q·g, with g a unit Gauss–Markov state (φ = e^(−Δt/τ)).
+- Horizontal error per axis: e = σ·q·g, with g a unit Gauss–Markov state (φ = e^(−Δt/τ)), cut at the limit.
 - q = a slow log-normal "quality" walk (sd 0.2, τ 120 s, median 1), shared with the accuracy.
-- **Reported accuracy = 1.51·σ·q** (the 68 % radius of a 2-D Gaussian), clamped to the range, + 0.7 × the current
-  multipath offset.
+- Reported accuracy = typical accuracy · q + 0.7 × the current multipath offset. Phones smooth the position before apps
+  see it, so the dot moves much less than the circle suggests.
 - Environment change: all parameters ramp linearly over a random 5–15 s.
-- Multipath: 15–60 m in a random direction, decaying linearly over 3–10 s.
-- Altitude: truth + σ_v·g_z with σ_v = 2.5·σ·q (τ × 1.5); vertical accuracy = σ_v.
-- Speed: truth + N(0, 0.2 m/s), ≥ 0; speed accuracy 0.3–1 m/s.
-- Bearing: truth + N(0, (6°/v) clamped to 1.5–45°). Under 0.5 m/s the last bearing is held with a bearing
-  accuracy of 150°.
+- Multipath (Heavy): 15–60 m in a random direction, decaying linearly over 3–10 s.
+- Altitude: truth + σ_v·g_z with σ_v = 2.5·σ·q (τ × 1.5); vertical accuracy = max(σ_v, accuracy).
+- Speed: truth + N(0, 0.2 m/s · motion), bearing: truth + N(0, (6°/v clamped to 1.5–45°) · motion); motion = 1 in
+  Heavy, 0.3 in Realistic, 0.15 in Light. Under 0.5 m/s the last bearing is held with a bearing accuracy of 150°.
 
-**Tuning guide:**
-- Dot too jumpy or too calm → the environment's slider (or the preset).
-- Dot wanders too fast or too slowly → τ in `NoiseSettings.params` (smaller = quicker).
-- Accuracy circle too stable → `Q_SD` / `Q_TAU_S` in `GpsNoiseModel`.
-- Too many or too few jumps → `jumpsPerHour`.
-- Apps complain about missing fixes → `missProbability`.
-- Keep accuracy = 1.51·σ, or the "68 % within accuracy" property (which apps can check) breaks.
-
-**Measured (1 h stationary, open sky, 5 seeds):** 68th-percentile error 3.5–4.8 m against a median reported
-accuracy of 3.6–4.3 m (all within ±25 %); lag-1 autocorrelation 0.955–0.972 against φ = 0.967.
+**Tuning guide:** too much or too little movement → the environment's slider, or `MAX_ERROR_M` and σ; too fast or too
+slow → τ; circle too stable → `Q_SD` / `Q_TAU_S`. Keep at least 68 % of the positions inside the reported accuracy.
 
 **0.9.1 additions:**
 - **Base altitude per step.** `Segment.altitudeM` (optional; null = automatic). Automatic = the real location's
@@ -518,7 +536,8 @@ files load with null; an older app ignores the field).
      after the last step). Otherwise the card says "That point is fixed…".
    - New zone steps start with their fixed entry as the **first corner** of the shape, so it's on the edge by
      construction; that corner can't be dragged or undone.
-5. **Automatic speed & time** (`plan.AutoSettings`), used whenever a step's settings are null. Settings are saved
+5. _(superseded by 1.0.1 and 1.0.3: the ETA is used as given, without factors or crossing time)_ **Automatic speed &
+   time** (`plan.AutoSettings`), used whenever a step's settings are null. Settings are saved
    only if the user touched Speed & time while editing; **Reset to automatic** sets them back to null.
    - **Car/Bus + TomTom key:** the fitted Stage 5 analysis for the step's departure (time-dependent ETA, historic
      speeds, its speed limits).
@@ -687,7 +706,7 @@ out geom;
      If it still finishes early at the slowest speeds, it waits at B for the rest.
   6. Lateral OU wobble (σ 0.3 m, τ 3 s), tapered to 0 within 3 s of the ends and clipped inside.
 - `ZonePlan : Trajectory`: `localPositionAt(t)`, `geometry` (LatLon, for the gradient), `path`, `waypoints`,
-  `stops`, `targetTimeS`, `shortestPathM`. Accuracy is reported as 12 m (Stage 9 models it).
+  `stops`, `targetTimeS`, `shortestPathM`. The noise model sets the reported accuracy.
 - `ZonePlanner.snapToEdge`, `shortestPath`, and `feasibility(shortestM, settings)`: the route check *without*
   TooShort, since wandering can be longer.
 - `SegmentPlanSettings.zoneDefaults()`: 1.5–5 km/h (mean 3.5, k 5), 5–20 min (mean 10), a = 1.0 Walking,
@@ -774,7 +793,7 @@ counter is stored in DataStore per day (`traffic_request_day/count`).
 `SpeedColorScale(low, mid, high)`: green `#1E9E48` at low, yellow `#F9C21B` at mid, red `#E5372E` at high,
 interpolated in **OKLab** (sRGB ↔ linear ↔ LMS ↔ Lab, Björn Ottosson's matrices). `forPlan(plan, settings)` sets:
 - low = the plan's slowest cruising speed (nodes below the v_min/0.3 floor, i.e. the accel ramps, are ignored),
-- mid = the speed distribution's mean,
+- mid = the plan's own average while moving (since 1.0.3; before, the mean of the settings),
 - high = the plan's fastest speed (widened so low ≤ mid ≤ high).
 Chunk colour = the chunk's time-averaged speed (length / crossing time).
 
@@ -898,8 +917,7 @@ list of `LatLon`.
 - Upgrading past 0.14 requires compileSdk 37 (it pulls Compose 1.12 and lifecycle 2.11).
 
 ## Stubbed
-- Playback is constant speed (no acceleration, no v/t distributions) until Stages 3–4.
-- A route segment is not saved or persisted yet (timeline = Stage 8); leaving the mode keeps the edit in memory only.
+- A route outside a trip isn't saved; leaving the mode keeps the edit in memory only.
 - Street waypoints aren't draggable (only point-to-point A/B are).
 - The disclaimer is shown in the wizard and enforced before start. There is no separate first-launch popup if the
   wizard is skipped (it pops up on the first Simulate tap instead).
@@ -951,7 +969,7 @@ list of `LatLon`.
 - The tall segment sheet covers part of the map on small screens.
 
 ## Next steps
-- Run `docs/TESTING.md` on the phone for 1.0.0 and record results there.
+- Run `docs/TESTING.md` on the phone for 1.0.3 and record results there.
 - Then pick from "Remaining ideas".
 
 ## How to verify on phone (Stage 9 + 0.9.0 fixes)
@@ -961,7 +979,8 @@ list of `LatLon`.
 2. While editing that zone, the previous route is drawn in grey **along the streets** you configured (not a
    straight line).
 3. Settings → **GPS noise**: Realistic is selected. Turn **Debug overlay** on.
-4. Play a walking route. The red dot jitters around the black true line by a few metres; in Google Maps the blue
+_(Steps 4 and 5 describe the preset Heavy since 1.0.3; Realistic stays within a metre.)_
+4. Play a walking route. The red dot jitters around the true line by a few metres; in Google Maps the blue
    dot wanders slightly and the accuracy circle changes size.
 5. Play an indoor zone: clearly larger error and circle. Occasional red points are the configured jumps, and they
    decay within seconds.

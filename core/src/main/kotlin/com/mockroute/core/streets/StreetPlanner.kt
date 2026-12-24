@@ -48,7 +48,6 @@ object StreetPlanner {
     const val TURN_ANGLE_DEG = 60.0
     const val TURN_SPEED_KMH = 15.0
     const val TURN_ZONE_M = 8.0
-    const val STREET_ACCURACY_M = 5.0
 
     data class Request(
         val graph: RoadGraph,
@@ -70,6 +69,8 @@ object StreetPlanner {
         val vEnd: Double = 0.0,
         /** Stage 8: start/end exactly at [a]/[b] with short connectors to the road (timeline boundaries must match). */
         val connectEndpoints: Boolean = false,
+        /** "Keep duration": this total time instead of a sampled one. */
+        val targetTimeS: Double? = null,
     )
 
     /** Shortest A→B on the graph (feasibility distance). */
@@ -91,7 +92,8 @@ object StreetPlanner {
         val dShort = toB[na].takeIf { it.isFinite() } ?: error("B not reachable from A on the road graph")
 
         val timeDist = st.time.distribution()
-        val tSample = if (req.lockTime) timeDist.mean else timeDist.sample(rng)
+        val drawn = timeDist.sample(rng) // always drawn, so fixing the time keeps the same path
+        val tSample = req.targetTimeS ?: if (req.lockTime) st.time.typical() else drawn
         val tLow = Feasibility.tMinPhys(max(dShort, 1.0), st.vMax, st.aMaxMps2) * 1.02 + 1.0
         val target = tSample.coerceIn(tLow, max(tLow, st.tMax))
         val vBar = st.speed.distribution().mean.coerceAtLeast(0.3)
@@ -143,7 +145,6 @@ object StreetPlanner {
             wobble = DoubleArray(0),
             warning = plan.warning,
             shortestPathM = dShort,
-            accuracyM = STREET_ACCURACY_M,
             environment = com.mockroute.core.noise.Environment.Urban,
         )
         return StreetPlan(zone, g, edgePath, na, nb)

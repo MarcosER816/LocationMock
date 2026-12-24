@@ -19,7 +19,7 @@ import kotlin.random.Random
 /**
  * Turns a feasible segment into a [SpeedPlan]. Deterministic for a given seed.
  *
- * 1. T ~ time BoundedGamma (or its mean when [Request.lockTime]), clamped to [physical min time, t_max] and to
+ * 1. T ~ time BoundedGamma (or exactly the mean that was set when [Request.lockTime]), clamped to [physical min time, t_max] and to
  *    ≤ d/v_min when v_min > 0.
  * 2. Nodes every Δs (5 m up to 10 km, else 10 m). Latent Ornstein–Uhlenbeck z(s): unit variance,
  *    ρ = exp(−Δs/L), correlation length L (150 m walk, 400 m car/bus, or the setting).
@@ -111,7 +111,8 @@ object SpeedProfileGenerator {
         // 1. Total time.
         val vFloor = max(st.vMin, MIN_SPEED_MPS).coerceAtMost(st.vMax)
         val timeDist = st.time.distribution()
-        val tSampled = if (req.lockTime) timeDist.mean else timeDist.sample(rng)
+        val drawn = timeDist.sample(rng) // always drawn, so fixing the time keeps the same variations
+        val tSampled = if (req.lockTime) st.time.typical() else drawn
         val tPhys = Feasibility.tMinPhys(d, st.vMax, a)
         var tHigh = st.tMax
         if (st.vMin > 0) tHigh = min(tHigh, d / st.vMin)

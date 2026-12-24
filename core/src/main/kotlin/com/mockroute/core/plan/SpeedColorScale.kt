@@ -32,9 +32,9 @@ class SpeedColorScale(val low: Double, val mid: Double, val high: Double) {
         const val RED: Int = 0xFFE5372E.toInt()
 
         /**
-         * Scale for a plan: green at the plan's slowest cruising speed, red at its fastest. Speeds below the
-         * floor (the accel ramps at the ends) are ignored for the range, and the range is widened to at least
-         * the settings' [vMin, vMax] if the plan barely varies. Yellow sits at the speed distribution's mean.
+         * Scale for a plan: green at its slowest cruising speed, yellow at its own average, red at its fastest. Speeds
+         * below the floor (the ramps at the ends, stops) are ignored. The three come from the plan, not from the speed
+         * settings: when the time decides the pace, a plan can be all below the average that was set.
          */
         fun forPlan(plan: SpeedPlan, settings: SegmentPlanSettings): SpeedColorScale {
             val floor = maxOf(settings.vMin, SpeedProfileGenerator.MIN_SPEED_MPS)
@@ -50,8 +50,16 @@ class SpeedColorScale(val low: Double, val mid: Double, val high: Double) {
                 lo = plan.minSpeedMps
                 hi = plan.maxSpeedMps
             }
-            val mean = settings.speed.distribution().mean
-            return SpeedColorScale(minOf(lo, mean), mean, maxOf(hi, mean))
+            // Average while moving (ramps and stops left out, like for the ends of the scale).
+            var dist = 0.0
+            var time = 0.0
+            for (i in 0 until plan.v.size - 1) {
+                if (plan.v[i] < floor - 1e-9 || plan.v[i + 1] < floor - 1e-9) continue
+                dist += plan.s[i + 1] - plan.s[i]
+                time += plan.t[i + 1] - plan.t[i]
+            }
+            val mean = if (time > 0) dist / time else (lo + hi) / 2
+            return SpeedColorScale(lo, mean.coerceIn(lo, hi), hi)
         }
 
         fun toHex(argb: Int): String = "#%06X".format(argb and 0xFFFFFF)

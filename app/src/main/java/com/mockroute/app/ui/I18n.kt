@@ -43,12 +43,16 @@ object I18n {
         "Re-fetch" to "Actualizar", "Traffic: TomTom (historic)" to "Tráfico: TomTom (histórico)",
         // Speed & time screen
         "Speed" to "Velocidad", "Time" to "Tiempo", "Feasible ✓" to "Posible ✓", "Not feasible" to "No es posible",
-        "Acceleration a_max" to "Aceleración máxima", "Slider scale:" to "Escala:", "Mean" to "Media", "Mode" to "Moda",
+        "Top acceleration" to "Aceleración máxima", "Top speed" to "Velocidad máxima", "Longest time" to "Tiempo máximo", "Slider scale:" to "Escala:", "Mean" to "Media", "Mode" to "Moda",
         "Your own values." to "Tus propios valores.",
         "Your own values for this route. A different route starts with automatic values again." to
             "Tus propios valores para esta ruta. Otra ruta empezará de nuevo con valores automáticos.",
         "Automatic, from traffic (TomTom historic). Change anything you like." to "Automático, según el tráfico (histórico de TomTom). Cambia lo que quieras.",
-        "Automatic, from this route's usual time. Change anything you like." to "Automático, según el tiempo habitual de esta ruta. Cambia lo que quieras.",
+        "Automatic, the route provider's own time. Change anything you like." to "Automático: el tiempo que da el proveedor de rutas. Cambia lo que quieras.",
+        "Automatic, the usual speed at this hour (the route has no time of its own). Change anything you like." to
+            "Automático: la velocidad habitual a esta hora (la ruta no trae un tiempo propio). Cambia lo que quieras.",
+        "That time isn't possible within the limits (100 km/h, 6 h, the acceleration), so this route takes another one." to
+            "Ese tiempo no es posible dentro de los límites (100 km/h, 6 h, la aceleración), así que esta ruta tarda otro.",
         "Standard values. Change anything you like." to "Valores estándar. Cambia lo que quieras.",
         "Reset to standard values" to "Volver a los valores estándar",
         "Fix it (lowering one raises the other):" to "Arréglalo (bajar uno sube el otro):",
@@ -58,7 +62,12 @@ object I18n {
         "How you move around" to "Cómo te mueves", "Natural sway" to "Vaivén natural", "Go spot to spot" to "De sitio en sitio",
         "Stroll around" to "Pasear", "Drift around" to "Deambular", "3D preview" to "Vista 3D", "Update streets" to "Actualizar calles",
         "Height" to "Altura", "Auto-rotate" to "Girar solo", "Where you'll wander (3D)" to "Por dónde te moverás (3D)",
+        "Draw the area" to "Dibuja la zona", "Close the shape" to "Cierra la forma", "Loading the streets…" to "Cargando las calles…",
+        "Tap the map to add the area's corners" to "Toca el mapa para añadir las esquinas de la zona",
+        "Finish the area first (its shape, start and end points)" to "Termina antes la zona (forma, inicio y final)",
         // Trip
+        "Your real location (captured before mocking)" to "Tu ubicación real (tomada antes de simular)", "Custom point" to "Punto elegido",
+        "Your real location when this trip was made (you're somewhere else now)" to "Tu ubicación real cuando hiciste este viaje (ahora estás en otro sitio)",
         "Start point A" to "Punto de inicio A", "Use my location" to "Usar mi ubicación", "Move on map" to "Mover en el mapa",
         "+ Route" to "+ Ruta", "+ Building" to "+ Edificio", "+ Streets" to "+ Calles", "+ Pause" to "+ Pausa",
         "+ Route at start" to "+ Ruta al inicio", "+ Pause at start" to "+ Pausa al inicio",
@@ -97,6 +106,8 @@ object I18n {
         "The test couldn't start." to "La prueba no pudo empezar.",
         "Background test" to "Prueba en segundo plano", "Run 10-minute test" to "Probar 10 minutos",
         "Xiaomi / HyperOS helper" to "Ayuda Xiaomi / HyperOS", "Open Autostart" to "Abrir Inicio automático", "Open app info" to "Abrir info de la app",
+        "Realistic: the dot drifts slowly and stays within a metre of the true path, as Google Maps shows a real phone. Light: half of that. Heavy: a bad signal, with errors of several metres, jumps and gaps. Applies from the next Start." to
+            "Realista: el punto se mueve despacio y no se aleja más de un metro del camino real, como muestra Google Maps un móvil de verdad. Suave: la mitad. Fuerte: mala señal, con errores de varios metros, saltos y cortes. Se aplica en el próximo inicio.",
         "Off" to "Desactivado", "Light noise" to "Suave", "Realistic" to "Realista", "Heavy" to "Fuerte",
         "Google Play services mock layer" to "Capa de Google Play services",
         // Wizard / onboarding
@@ -107,8 +118,8 @@ object I18n {
         "MockRoute makes your phone report a location you choose: a point, a route along real streets, a walk inside a building or around a neighbourhood." to
             "MockRoute hace que el móvil informe de la ubicación que tú elijas: un punto, una ruta por calles reales, un paseo dentro de un edificio o por un barrio.",
         "It moves like a person" to "Se mueve como una persona",
-        "Speeds change with traffic and the time of day, walkers wait at crossings, and the GPS signal jitters like the real thing." to
-            "La velocidad cambia con el tráfico y la hora, los peatones esperan en los cruces y la señal GPS tiembla como la real.",
+        "Speeds change along the way and with traffic, walkers wait at crossings during trips, and the position drifts slightly, as on a real phone." to
+            "La velocidad cambia por el camino y con el tráfico, en los viajes los peatones esperan en los cruces y la posición se mueve un poco, como en un móvil real.",
         "Chain a whole day" to "Encadena todo un día",
         "Build a trip from steps (route, building, streets, pause). Each step starts where the last one ended. Other apps can detect mock locations: use it for testing and privacy only." to
             "Crea un viaje por pasos (ruta, edificio, calles, pausa). Cada paso empieza donde acabó el anterior. Otras apps pueden detectar ubicaciones simuladas: úsalo solo para pruebas y privacidad.",

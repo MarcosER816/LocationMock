@@ -148,7 +148,7 @@ class AuditFixesTest {
         val s = t.segments[0] as Segment.StreetZone
         t = t.replace(0, s.copy(zone = s.zone.copy(vertices = area, closed = true)).withEnd(ll(200.0, 200.0)))
         val e = TimelinePlanner.plan(t, at(12), sources(graph = empty)).segments[0].error!!
-        assertTrue(e.startsWith("No roads for walking"), e)
+        assertTrue(e.startsWith("No streets for walking"), e)
     }
 
     @Test

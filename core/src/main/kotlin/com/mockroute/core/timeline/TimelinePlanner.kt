@@ -96,15 +96,18 @@ object TimelinePlanner {
     }
 
     /** Speed at boundary k (0..n). */
-    fun boundarySpeed(t: Timeline, k: Int): Double {
+    fun boundarySpeed(t: Timeline, k: Int, period: com.mockroute.core.plan.AutoSettings.Period = com.mockroute.core.plan.AutoSettings.Period.Day): Double {
         if (k == 0 || k == t.size) return 0.0
         val l = t.segments[k - 1]
         val r = t.segments[k]
         if (!moving(l) || !moving(r)) return 0.0
-        val sl = settingsOf(l) ?: return 0.0
-        val sr = settingsOf(r) ?: return 0.0
-        val v = 0.6 * min(sl.speed.distribution().mean, sr.speed.distribution().mean)
-        return v.coerceAtMost(min(sl.vMax, sr.vMax))
+        fun mean(s: Segment): Double {
+            // An automatic route's own values depend on when it starts, so on the steps before it, which need this
+            // speed first: the standard speed of the hour breaks that circle.
+            if (s is Segment.Route && s.settings == null) return com.mockroute.core.plan.AutoSettings.standardKmh(s.profile, period) / 3.6
+            return settingsOf(s)!!.speed.distribution().mean
+        }
+        return 0.6 * min(mean(l), mean(r))
     }
 
     private fun moving(s: Segment) = s is Segment.Route || s is Segment.StreetZone
@@ -131,14 +134,16 @@ object TimelinePlanner {
     ): TimelinePlan {
         val out = ArrayList<PlannedSegment>()
         var clock = 0.0
+        val period = com.mockroute.core.plan.AutoSettings.period(startEpochS, sources.zone)
         for ((i, seg) in t.segments.withIndex()) {
             onProgress(i)
             // Continue at the speed the previous step really ended with (its own top speed may be lower).
-            val v0 = min(boundarySpeed(t, i), out.lastOrNull()?.endSpeedMps ?: Double.POSITIVE_INFINITY)
-            val vEnd = boundarySpeed(t, i + 1)
+            val v0 = min(boundarySpeed(t, i, period), out.lastOrNull()?.endSpeedMps ?: Double.POSITIVE_INFINITY)
+            val vEnd = boundarySpeed(t, i + 1, period)
             val seed = seedFor(t, seg)
             val p = try {
-                // The first plan of a route step takes exactly the provider's time; shuffling samples around it.
+                // The first plan of a route step takes exactly its average time (the provider's, or the one set by hand), as
+                // for a single route; shuffling samples around it.
                 planOne(i, seg, clock, startEpochS, v0, vEnd, seed, sources, firstPlan = seg.seedOffset == 0L)
             } catch (e: CancellationException) {
                 throw e
@@ -186,12 +191,12 @@ object TimelinePlanner {
                 null
             }
             // Custom settings if the user set them; otherwise data-driven ones for this hour (traffic / ETA / standard).
-            val auto = if (seg.settings == null) com.mockroute.core.plan.AutoSettings.forRoute(seg.profile, g.lengthM, routed.durationS, depart, src.zone, traffic) else null
+            val auto = if (seg.settings == null) com.mockroute.core.plan.AutoSettings.forRoute(seg.profile, g.lengthM, routed.durationS, depart, src.zone, traffic, crossings = true) else null
             val st = seg.settings ?: auto!!.settings
             // Walking: real stops at street crossings (always: it's how walking in a city works).
             val stops = if (seg.profile == RoutingProfile.Walk) com.mockroute.core.plan.AutoSettings.crossingStops(g.lengthM, depart, src.zone, Random(seed xor 0x5eed)) else emptyList()
             val plan = SpeedProfileGenerator.generate(
-                SpeedProfileGenerator.Request(g, st, seg.profile, seed, v0 = v0, vEnd = vEnd, lockTime = firstPlan && auto != null, localMedian = traffic?.let { a -> { s: Double -> a.medianSpeedAt(s) } }, stops = stops, flexible = auto != null || stops.isNotEmpty()),
+                SpeedProfileGenerator.Request(g, st, seg.profile, seed, v0 = v0, vEnd = vEnd, lockTime = firstPlan, localMedian = traffic?.let { a -> { s: Double -> a.medianSpeedAt(s) } }, stops = stops, flexible = auto != null || stops.isNotEmpty()),
             )
             // Say so when the path is only a straight line, or traffic couldn't be used.
             val notes = listOfNotNull(if (routed.isFallback) routed.notice ?: "Straight line: no route found." else null, trafficNote, plan.warning)
@@ -199,25 +204,25 @@ object TimelinePlanner {
         }
         is Segment.IndoorZone -> {
             val z = seg.zone
-            val f = z.frame() ?: error("Zone ${i + 1}: draw its shape")
-            val poly = z.polygon(f) ?: error("Zone ${i + 1}: the shape is invalid")
+            val f = z.frame() ?: error("draw this area's shape first (Edit)")
+            val poly = z.polygon(f) ?: error("this area's outline crosses itself (Edit)")
             val st = settingsOf(seg)!!
             val zp = ZonePlanner.plan(
                 ZonePlanner.Request(poly, f, f.toLocal(seg.start), f.toLocal(seg.end), z.mixture(f, poly), st, seed, false, z.dwellProbability, z.dwellMeanS, z.wobble, z.mode),
             )
-            PlannedSegment(i, seg, zp, startOffset, zp.durationSeconds, zp.lengthM, 0.0, 0.0, zp.geometry.points, zp.warning, settingsSource = if (seg.settings == null) "indoor defaults" else "custom")
+            PlannedSegment(i, seg, zp, startOffset, zp.durationSeconds, zp.lengthM, 0.0, 0.0, zp.geometry.points, zp.warning, settingsSource = if (seg.settings == null) "standard for buildings" else "custom")
         }
         is Segment.StreetZone -> {
             val z = seg.zone
-            val f = z.frame() ?: error("Zone ${i + 1}: draw its shape")
-            val poly = z.polygon(f) ?: error("Zone ${i + 1}: the shape is invalid")
+            val f = z.frame() ?: error("draw this area's shape first (Edit)")
+            val poly = z.polygon(f) ?: error("this area's outline crosses itself (Edit)")
             // Street zones: start and end must be inside the zone or on its edge, never outside.
             for ((p, k) in listOf(seg.start to i, seg.end to i + 1)) {
                 require(poly.contains(f.toLocal(p), Timeline.EDGE_TOLERANCE_M)) {
-                    "Point ${Timeline.pointLabel(k)} is outside the street zone: reshape the zone so it contains the point"
+                    "Point ${Timeline.pointLabel(k)} is outside the streets area: reshape the area so it contains the point"
                 }
             }
-            val graph = src.roadGraph(seg, f, poly) ?: error("Zone ${i + 1}: roads not loaded")
+            val graph = src.roadGraph(seg, f, poly) ?: error("the streets of this area aren't loaded")
             if (graph.edgeCount == 0) error(RoadGraph.noRoadsMessage(z.profile))
             val st = settingsOf(seg)!!
             val sp = StreetPlanner.plan(
@@ -227,7 +232,7 @@ object TimelinePlanner {
                     dwellMeanS = z.dwellMeanS, mode = z.mode, v0 = v0, vEnd = vEnd, connectEndpoints = true,
                 ),
             )
-            PlannedSegment(i, seg, sp.zone, startOffset, sp.zone.durationSeconds, sp.zone.lengthM, v0, vEnd, sp.zone.geometry.points, sp.zone.warning, settingsSource = if (seg.settings == null) "${z.profile.label.lowercase()} defaults" else "custom")
+            PlannedSegment(i, seg, sp.zone, startOffset, sp.zone.durationSeconds, sp.zone.lengthM, v0, vEnd, sp.zone.geometry.points, sp.zone.warning, settingsSource = if (seg.settings == null) "standard for streets, ${z.profile.label.lowercase()}" else "custom")
         }
     }
 }

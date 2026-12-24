@@ -8,6 +8,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -23,19 +24,23 @@ enum class NoisePreset(val label: String) { Off("Off"), Light("Light"), Realisti
 data class EnvParams(
     /** Per-axis standard deviation of the horizontal error (m). */
     val sigmaM: Double,
+    /** The error never gets larger than this (m), jumps aside. */
+    val maxErrorM: Double,
     /** Correlation time of the error (s). */
     val tauS: Double,
-    /** Reported accuracy is kept inside [accMinM, accMaxM] (before multipath inflation). */
-    val accMinM: Double,
-    val accMaxM: Double,
+    /** Typical reported accuracy (the radius of the blue circle, m). */
+    val accuracyM: Double,
     val jumpsPerHour: Double,
     /** Probability that a 1 Hz fix is missing. */
     val missProbability: Double,
+    /** Speed and direction noise (1 = a raw GPS chip: 0.2 m/s and 6°/v). */
+    val motion: Double,
 ) {
     fun lerp(o: EnvParams, f: Double) = EnvParams(
-        sigmaM + (o.sigmaM - sigmaM) * f, tauS + (o.tauS - tauS) * f,
-        accMinM + (o.accMinM - accMinM) * f, accMaxM + (o.accMaxM - accMaxM) * f,
+        sigmaM + (o.sigmaM - sigmaM) * f, maxErrorM + (o.maxErrorM - maxErrorM) * f, tauS + (o.tauS - tauS) * f,
+        accuracyM + (o.accuracyM - accuracyM) * f,
         jumpsPerHour + (o.jumpsPerHour - jumpsPerHour) * f, missProbability + (o.missProbability - missProbability) * f,
+        motion + (o.motion - motion) * f,
     )
 }
 
@@ -55,28 +60,43 @@ data class NoiseSettings(
     val enabled: Boolean get() = preset != NoisePreset.Off
 
     /**
-     * Realistic defaults (GPS.gov: phones are typically within 4.9 m under open sky, worse near buildings/trees;
-     * Android's accuracy is the 68 % radius): OpenSky σ 2.5 m τ 30 s; Urban σ 6 m τ 20 s; Indoor σ 12 m τ 10 s.
-     * Light = ×0.5 without multipath; Heavy = ×1.7 with 2.5× the multipath and twice the missed fixes.
+     * What a map shows (user rule 2026-12-24): phones smooth their position before apps see it, so in Google Maps the
+     * dot moves a metre or less although the accuracy circle is several metres wide.
+     * - **Realistic**: the dot stays within 1 m of the true path (typically 0.3–0.6 m). No jumps, no missed fixes.
+     * - **Light**: half of that.
+     * - **Heavy**: an unsmoothed GPS with bad reception: several metres (more indoors), jumps and missed fixes.
+     *
+     * The reported accuracy is a cautious bound, as on a real phone: at least 68 % of the positions are inside it. The
+     * sliders multiply the error; the accuracy only grows with them, it never drops below the preset's.
      */
     fun params(env: Environment): EnvParams {
-        val base = when (env) {
-            Environment.OpenSky -> EnvParams(2.5, 30.0, 3.0, 8.0, 0.0, 0.0)
-            Environment.Urban -> EnvParams(6.0, 20.0, 6.0, 20.0, 12.0, 0.005)
-            Environment.Indoor -> EnvParams(12.0, 10.0, 15.0, 50.0, 20.0, 0.03)
-        }
-        val (k, jumps, miss) = when (preset) {
-            NoisePreset.Off -> Triple(0.0, 0.0, 0.0)
-            NoisePreset.Light -> Triple(0.5, 0.0, 0.5)
-            NoisePreset.Realistic -> Triple(1.0, 1.0, 1.0)
-            NoisePreset.Heavy -> Triple(1.7, 2.5, 2.0)
-        }
-        val s = k * when (env) {
+        val scale = when (env) {
             Environment.OpenSky -> openSkyScale
             Environment.Urban -> urbanScale
             Environment.Indoor -> indoorScale
         }
-        return EnvParams(base.sigmaM * s, base.tauS, base.accMinM * s, base.accMaxM * s, base.jumpsPerHour * jumps, base.missProbability * miss)
+        val p = when (preset) {
+            NoisePreset.Off -> EnvParams(0.0, 0.0, 30.0, 5.0, 0.0, 0.0, 0.0)
+            NoisePreset.Light, NoisePreset.Realistic -> {
+                val k = if (preset == NoisePreset.Light) 0.5 else 1.0
+                when (env) {
+                    Environment.OpenSky -> EnvParams(0.25 * k, MAX_ERROR_M * k, 30.0, 3.5, 0.0, 0.0, 0.3 * k)
+                    Environment.Urban -> EnvParams(0.35 * k, MAX_ERROR_M * k, 30.0, 4.5, 0.0, 0.0, 0.3 * k)
+                    Environment.Indoor -> EnvParams(0.4 * k, MAX_ERROR_M * k, 30.0, 7.0, 0.0, 0.0, 0.3 * k)
+                }
+            }
+            NoisePreset.Heavy -> when (env) {
+                Environment.OpenSky -> EnvParams(2.5, 8.0, 30.0, 3.8, 0.0, 0.0, 1.0)
+                Environment.Urban -> EnvParams(6.0, 20.0, 20.0, 9.0, 12.0, 0.005, 1.0)
+                Environment.Indoor -> EnvParams(12.0, 40.0, 10.0, 18.0, 20.0, 0.03, 1.0)
+            }
+        }
+        return p.copy(sigmaM = p.sigmaM * scale, maxErrorM = p.maxErrorM * scale, accuracyM = p.accuracyM * scale.coerceAtLeast(1.0))
+    }
+
+    companion object {
+        /** Realistic: the dot never leaves the true path by more than this (m). */
+        const val MAX_ERROR_M = 1.0
     }
 }
 
@@ -96,18 +116,17 @@ data class NoisyFix(
  * Makes simulated positions look like fused/GNSS output. Seeded and stateful; call [next] once per tick (1 Hz).
  *
  * - **Horizontal error**: first-order Gauss–Markov per axis, g_t = φ·g_{t−1} + √(1−φ²)·w_t with φ = exp(−Δt/τ)
- *   (unit variance), scaled by σ·q_t. It evolves every tick whether or not the truth moves (natural wander when
- *   standing still).
- * - **Quality q_t**: slow log-normal walk (sd 0.2, τ 120 s, median 1) shared by the error and the reported
- *   accuracy, so they stay consistent: accuracy = 1.515·σ·q (the 68 % radius of a 2-D Gaussian), kept within the
- *   environment's range.
+ *   (unit variance), scaled by σ·q_t and cut at the preset's largest error. It evolves every tick whether or not the
+ *   truth moves (natural wander when standing still).
+ * - **Quality q_t**: slow log-normal walk (sd 0.2, τ 120 s, median 1) shared by the error and the reported accuracy
+ *   (typical accuracy · q), so both get better and worse together.
  * - **Environment changes** ramp all parameters over 5–15 s.
- * - **Multipath** (Poisson): a 15–60 m offset in a random direction that decays linearly over 3–10 s; accuracy is
+ * - **Multipath** (Poisson, Heavy only): a 15–60 m offset in a random direction that decays linearly over 3–10 s; accuracy is
  *   inflated by 0.7× the current offset.
- * - **Altitude**: truth + Gauss–Markov with σ_v = 2.5·σ·q; vertical accuracy = σ_v.
- * - **Speed** = truth + N(0, 0.2 m/s), ≥ 0; **bearing** = direction of motion + noise ∝ 1/speed; under 0.5 m/s the
- *   last bearing is kept with a large bearing accuracy.
- * - **Tick jitter** ±20 ms and **missed fixes** ([next] returns null; the state still advances).
+ * - **Altitude**: truth + Gauss–Markov with σ_v = 2.5·σ·q; vertical accuracy = the larger of σ_v and the horizontal one.
+ * - **Speed** = truth + N(0, 0.2 m/s · motion), ≥ 0; **bearing** = direction of motion + noise ∝ motion / speed; under
+ *   0.5 m/s the last bearing is kept with a large bearing accuracy.
+ * - **Tick jitter** ±20 ms and **missed fixes** (Heavy only: [next] returns null; the state still advances).
  */
 class GpsNoiseModel(private val settings: NoiseSettings, seed: Long) {
     private val rng = Random(seed)
@@ -189,25 +208,27 @@ class GpsNoiseModel(private val settings: NoiseSettings, seed: Long) {
             jumpAge = 0.0
             jumpFactor = 1.0
         }
-        val east = sigma * gx + jumpE * jumpFactor
-        val north = sigma * gy + jumpN * jumpFactor
+        val size = sigma * hypot(gx, gy)
+        val cut = if (size > p.maxErrorM) p.maxErrorM / size else 1.0
+        val east = sigma * gx * cut + jumpE * jumpFactor
+        val north = sigma * gy * cut + jumpN * jumpFactor
         val jumpNow = hypot(jumpE, jumpN) * jumpFactor
 
         val lat = truth.lat + north / M_PER_DEG
         val lon = truth.lon + east / (M_PER_DEG * cos(Math.toRadians(truth.lat)).coerceAtLeast(1e-6))
-        val accuracy = ((RADIUS_68 * sigma).coerceIn(p.accMinM, p.accMaxM) + 0.7 * jumpNow).coerceAtLeast(MIN_ACCURACY_M)
+        val accuracy = (p.accuracyM * q + 0.7 * jumpNow).coerceAtLeast(MIN_ACCURACY_M)
 
-        val sigmaV = (2.5 * sigma).coerceAtLeast(1.0)
+        val sigmaV = 2.5 * sigma
         val altitude = truth.altitudeM + sigmaV * gz
 
         // Speed and bearing.
-        val speed = if (truth.speedMps < 0.05) abs(gauss()) * 0.03 else (truth.speedMps + gauss() * SPEED_SD).coerceAtLeast(0.0)
+        val speed = if (truth.speedMps < 0.05) abs(gauss()) * 0.03 * p.motion else (truth.speedMps + gauss() * SPEED_SD * p.motion).coerceAtLeast(0.0)
         val speedAcc = (0.3 + 0.05 * sigma).coerceIn(0.3, 1.0)
         val bearing: Double
         val bearingAcc: Double
         if (truth.speedMps >= 0.5) {
             val sd = (6.0 / truth.speedMps).coerceIn(1.5, 45.0)
-            bearing = norm360(truth.bearingDeg + gauss() * sd)
+            bearing = norm360(truth.bearingDeg + gauss() * sd * p.motion)
             bearingAcc = (sd * 1.5).coerceAtMost(90.0)
             lastBearing = bearing
         } else {
@@ -220,7 +241,7 @@ class GpsNoiseModel(private val settings: NoiseSettings, seed: Long) {
         if (missed) return null
         return NoisyFix(
             state = KinematicState(lat.coerceIn(-90.0, 90.0), lon, altitude, speed, bearing, accuracy),
-            verticalAccuracyM = sigmaV,
+            verticalAccuracyM = max(sigmaV, accuracy),
             speedAccuracyMps = speedAcc,
             bearingAccuracyDeg = bearingAcc,
             timeOffsetMs = jitter,
@@ -230,8 +251,6 @@ class GpsNoiseModel(private val settings: NoiseSettings, seed: Long) {
     }
 
     companion object {
-        /** 68th-percentile radius of a 2-D Gaussian with unit per-axis σ: √(−2·ln 0.32). */
-        const val RADIUS_68 = 1.5096
         const val Q_SD = 0.2
         const val Q_TAU_S = 120.0
         const val SPEED_SD = 0.2

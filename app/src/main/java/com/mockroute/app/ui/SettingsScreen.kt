@@ -97,9 +97,8 @@ private fun NoiseSettingsSection(vm: MainViewModel) {
     val n = settings?.noise ?: return
     Text("GPS noise", style = MaterialTheme.typography.titleMedium)
     Text(
-        "Makes the simulated location jitter like a real phone's GPS instead of following a perfect line: a slowly " +
-            "wandering error, a changing accuracy circle, occasional jumps near buildings, a few missed fixes. " +
-            "Applies from the next Start.",
+        "Realistic: the dot drifts slowly and stays within a metre of the true path, as Google Maps shows a real phone. " +
+            "Light: half of that. Heavy: a bad signal, with errors of several metres, jumps and gaps. Applies from the next Start.",
         style = MaterialTheme.typography.bodySmall,
     )
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -119,7 +118,7 @@ private fun NoiseSettingsSection(vm: MainViewModel) {
             }
             val p = n.params(env)
             Text(
-                String.format(Locale.US, "%s: error ×%.2f → typical accuracy ≈ %.0f m", env.label, scale, 1.51 * p.sigmaM),
+                String.format(Locale.US, "%s: ×%.2f → at most %.1f m off, accuracy circle ≈ %.0f m", env.label, scale, p.maxErrorM, p.accuracyM),
                 style = MaterialTheme.typography.bodySmall,
             )
             androidx.compose.material3.Slider(

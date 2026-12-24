@@ -69,9 +69,9 @@ where they differ a lot).
 ## 7. GPS noise
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 7.1 | Realistic + Debug overlay, walking route | Dot jitters a few metres around the thin white line; blue accuracy circle changes size | |
-| 7.2 | Building area | Clearly larger error and circle | |
-| 7.3 | **Be here** for 2 minutes | Dot keeps wandering gently | |
+| 7.1 | Realistic + Debug overlay, walking route | Dot stays within about a metre of the thin white line, without jumps; blue accuracy circle of 3–7 m | |
+| 7.2 | Preset Heavy, building area | Errors of several metres, some jumps, larger circle | |
+| 7.3 | **Be here** for 2 minutes | Dot almost still: it drifts less than a metre | |
 | 7.4 | Preset Off | Perfect line again | |
 | 7.5 | **Wi-Fi scanning comparison:** play a route with Wi-Fi + Bluetooth scanning and Google Location Accuracy ON, then OFF | With them ON the position may flick back to the real one; OFF should be stable. Note the difference | |
 
@@ -98,3 +98,6 @@ where they differ a lot).
 ## 10. Not automated
 There are no Compose UI tests in CI (no emulator step is feasible in this setup): sections 1–8 are the manual
 replacement. `:core` logic is covered by unit tests that run on every push.
+| 9.3 | Tap **Shuffle** until you like the time, turn **Keep duration** on, Shuffle again | The time stays the one you saw; the speeds along the route change | |
+| 9.4 | Set an average time that doesn't match the average speed | An orange line says which speed you will really move at | |
+| 9.5 | Walk route longer than 30 km | "Not feasible… Too long", no crash | |

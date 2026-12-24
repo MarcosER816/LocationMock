@@ -46,7 +46,7 @@ sealed interface PlanStatus {
 
 /**
  * Regenerates the plan (debounced 250 ms, on Dispatchers.Default, newest wins) whenever the route, the plan
- * settings, the profile, the seed or "lock time" change.
+ * settings, the profile, the seed or "Keep duration" change.
  */
 @OptIn(FlowPreview::class)
 class PlanController(
@@ -75,7 +75,13 @@ class PlanController(
         _seed.value = Random.nextLong(1, Long.MAX_VALUE)
     }
 
+    /** "Keep duration": the time of the plan on screen, for as long as the route and its settings stay the same. */
+    private class Held(val geometry: RouteGeometry, val settings: SegmentPlanSettings, val timeS: Double)
+
+    @Volatile private var held: Held? = null
+
     fun setLockTime(lock: Boolean) {
+        held = (_status.value as? PlanStatus.Ready)?.generated?.takeIf { lock }?.let { Held(it.geometry, it.settings, it.plan.targetTimeS) }
         _lockTime.value = lock
     }
 
@@ -115,6 +121,7 @@ class PlanController(
             val plan = SpeedProfileGenerator.generate(
                 SpeedProfileGenerator.Request(
                     g, st, inp.profile, inp.seed, lockTime = inp.lock, flexible = inp.settings == null,
+                    targetTimeS = held?.takeIf { it.geometry == g && it.settings == st }?.timeS,
                     localMedian = inp.traffic?.let { a -> { s: Double -> a.medianSpeedAt(s) } },
                 ),
             )

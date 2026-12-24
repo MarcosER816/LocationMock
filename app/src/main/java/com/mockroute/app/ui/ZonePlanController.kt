@@ -51,14 +51,22 @@ class ZonePlanController(
     val seed: StateFlow<Long> = _seed.asStateFlow()
     private val _lock = MutableStateFlow(false)
     val lockTime: StateFlow<Boolean> = _lock.asStateFlow()
-    private val _status = MutableStateFlow<ZoneStatus>(ZoneStatus.NotReady("Draw the zone"))
+    private val _status = MutableStateFlow<ZoneStatus>(ZoneStatus.NotReady("Draw the area"))
     val status: StateFlow<ZoneStatus> = _status.asStateFlow()
 
     fun reroll() {
         _seed.value = Random.nextLong(1, Long.MAX_VALUE)
     }
 
+    /** "Keep duration": the time of the plan on screen, for as long as the area and its settings stay the same. */
+    private class Held(val def: ZoneDefinition, val settings: SegmentPlanSettings, val timeS: Double)
+
+    @Volatile private var held: Held? = null
+
+    private fun heldFor(q: Quad): Double? = held?.takeIf { it.def == q.d && it.settings == q.s }?.timeS
+
     fun setLockTime(v: Boolean) {
+        held = (_status.value as? ZoneStatus.Ready)?.generated?.takeIf { v }?.let { Held(def.value, it.settings, it.zone.targetTimeS) }
         _lock.value = v
     }
 
@@ -96,15 +104,15 @@ class ZonePlanController(
         b: LatLon,
     ): ZoneStatus {
         when (val r = q.roads) {
-            RoadsStatus.None, RoadsStatus.Loading -> return ZoneStatus.NotReady("Loading roads…")
+            RoadsStatus.None, RoadsStatus.Loading -> return ZoneStatus.NotReady("Loading the streets…")
             is RoadsStatus.Error -> return ZoneStatus.NotReady(r.message)
             is RoadsStatus.Ready -> Unit
         }
         // Start and end must be inside the zone or on its edge, never outside.
         for ((p, name) in listOf(a to "start", b to "end")) {
-            if (!poly.contains(f.toLocal(p), 0.5)) return ZoneStatus.NotReady("The $name point is outside the zone: reshape the zone to include it, or move the point inside.")
+            if (!poly.contains(f.toLocal(p), 0.5)) return ZoneStatus.NotReady("The $name point is outside the area: reshape the area to include it, or move the point inside.")
         }
-        val graph = roads.graphFor(q.d, f, poly) ?: return ZoneStatus.NotReady("Loading roads…")
+        val graph = roads.graphFor(q.d, f, poly) ?: return ZoneStatus.NotReady("Loading the streets…")
         if (graph.edgeCount == 0) return ZoneStatus.NotReady(com.mockroute.core.streets.RoadGraph.noRoadsMessage(q.d.profile))
         _status.value = ZoneStatus.Generating
         return withContext(Dispatchers.Default) {
@@ -120,6 +128,7 @@ class ZonePlanController(
                     dwellProbability = if (q.d.profile == com.mockroute.core.route.RoutingProfile.Walk) q.d.dwellProbability else 0.0,
                     dwellMeanS = q.d.dwellMeanS,
                     mode = q.d.mode,
+                    targetTimeS = heldFor(q),
                 ),
             )
             finish(sp.zone, q.s, f, poly, "${sp.zone.waypoints.size} targets")
@@ -159,21 +168,21 @@ class ZonePlanController(
 
     private suspend fun compute(q: Quad): ZoneStatus {
         val d = q.d
-        if (d.vertices.size < 3) return ZoneStatus.NotReady("Tap the map to add the zone's corners")
+        if (d.vertices.size < 3) return ZoneStatus.NotReady("Tap the map to add the area's corners")
         if (!d.closed) return ZoneStatus.NotReady("Close the shape")
-        val f = d.frame() ?: return ZoneStatus.NotReady("Draw the zone")
+        val f = d.frame() ?: return ZoneStatus.NotReady("Draw the area")
         val poly = d.polygon(f) ?: return ZoneStatus.NotReady("The shape crosses itself — fix it")
-        val a = d.entry ?: return ZoneStatus.NotReady("Place entry A on the edge")
-        val b = d.exit ?: return ZoneStatus.NotReady("Place exit B on the edge")
+        val a = d.entry ?: return ZoneStatus.NotReady("Place the start point (A) on the edge")
+        val b = d.exit ?: return ZoneStatus.NotReady("Place the end point (B) on the edge")
         if (d.kind == com.mockroute.core.zone.ZoneKind.Streets) return computeStreets(q, f, poly, a, b)
-        val shortest = shortestPath(d) ?: return ZoneStatus.NotReady("Draw the zone")
+        val shortest = shortestPath(d) ?: return ZoneStatus.NotReady("Draw the area")
         if (!ZonePlanner.feasibility(shortest, q.s).feasible) return ZoneStatus.Infeasible(shortest)
         _status.value = ZoneStatus.Generating
         return withContext(Dispatchers.Default) {
             val zone = ZonePlanner.plan(
                 ZonePlanner.Request(
                     poly, f, f.toLocal(a), f.toLocal(b), d.mixture(f, poly), q.s, q.seed, q.lock,
-                    d.dwellProbability, d.dwellMeanS, d.wobble, d.mode,
+                    d.dwellProbability, d.dwellMeanS, d.wobble, d.mode, heldFor(q),
                 ),
             )
             val scale = SpeedColorScale.forPlan(zone.plan, q.s)

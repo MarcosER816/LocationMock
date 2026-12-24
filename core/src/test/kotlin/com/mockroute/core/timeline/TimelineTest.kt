@@ -197,7 +197,7 @@ class TimelineTest {
         assertTrue(t.issues().any { it.kind == IssueKind.NotInside && it.which == Issue.End.Start })
         val plan = TimelinePlanner.plan(t, 1_794_000_000L, sources)
         assertTrue(!plan.playable)
-        assertTrue(plan.segments[1].error!!.contains("Point B is outside the street zone"), plan.segments[1].error)
+        assertTrue(plan.segments[1].error!!.contains("Point B is outside the streets area"), plan.segments[1].error)
     }
 
     @Test

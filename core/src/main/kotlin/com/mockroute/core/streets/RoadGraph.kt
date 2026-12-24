@@ -58,7 +58,7 @@ class RoadGraph private constructor(
 
     /** Nearest point on any edge. */
     fun snap(p: Vec2): Snap {
-        check(edges.isNotEmpty()) { "There are no roads in this area." }
+        check(edges.isNotEmpty()) { "There are no streets in this area." }
         var best = Snap(0, nodes[0], Double.POSITIVE_INFINITY, 0.0)
         for ((ei, e) in edges.withIndex()) {
             var along = 0.0
@@ -172,7 +172,7 @@ class RoadGraph private constructor(
 
         /** What to tell the user when the area has no road for [profile]. */
         fun noRoadsMessage(profile: RoutingProfile): String =
-            "No roads for ${if (profile == RoutingProfile.Walk) "walking" else "driving"} in this area. Make it larger, or tap \"Update streets\"."
+            "No streets for ${if (profile == RoutingProfile.Walk) "walking" else "driving"} in this area. Make it larger, or tap \"Update streets\"."
 
         /** Mode filter (access tags). */
         fun usable(w: OsmWay, profile: RoutingProfile): Boolean {

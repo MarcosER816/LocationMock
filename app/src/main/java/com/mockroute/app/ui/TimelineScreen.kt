@@ -59,6 +59,8 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
     val t by tc.timeline.collectAsStateWithLifecycle()
     val planState by tc.plan.collectAsStateWithLifecycle()
     val saved by tc.saved.collectAsStateWithLifecycle()
+    val appSettings by vm.settings.collectAsStateWithLifecycle()
+    val real = appSettings?.lastRealLocation
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pauseEditing by remember { mutableStateOf<Int?>(null) }
@@ -108,7 +110,13 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                 Column(Modifier.padding(12.dp)) {
                     Text("Start point A", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        if (t.anchorIsRealLocation) "Your real location (captured before mocking)" else "Custom point",
+                        when {
+                            !t.anchorIsRealLocation -> "Custom point"
+                            // A trip made earlier keeps its start, wherever the phone is now.
+                            real != null && GeoMath.haversineMeters(t.anchor, com.mockroute.core.geo.LatLon(real.lat, real.lon)) > 200 ->
+                                "Your real location when this trip was made (you're somewhere else now)"
+                            else -> "Your real location (captured before mocking)"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
@@ -425,11 +433,17 @@ private fun PauseDialog(p: Segment.Pause, onDismiss: () -> Unit, onSave: (Segmen
         text = {
             Column {
                 Text("Shortest ${lo.roundToInt()} min")
-                Slider(value = lo, onValueChange = { lo = it.coerceAtMost(hi) }, valueRange = 0f..120f)
+                Slider(value = lo, onValueChange = {
+                    lo = it.coerceAtMost(hi)
+                    mean = mean.coerceAtLeast(lo)
+                }, valueRange = 0f..120f)
                 Text("Typical ${mean.roundToInt()} min")
                 Slider(value = mean, onValueChange = { mean = it.coerceIn(lo, hi) }, valueRange = 0f..120f)
                 Text("Longest ${hi.roundToInt()} min")
-                Slider(value = hi, onValueChange = { hi = it.coerceAtLeast(lo) }, valueRange = 0f..240f)
+                Slider(value = hi, onValueChange = {
+                    hi = it.coerceAtLeast(lo)
+                    mean = mean.coerceAtMost(hi)
+                }, valueRange = 0f..240f)
             }
         },
         confirmButton = {

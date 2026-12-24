@@ -7,6 +7,7 @@ import com.mockroute.core.traffic.TrafficAnalysis
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
@@ -23,18 +24,32 @@ import kotlin.random.Random
  *
  * Walking adds **street-crossing waits**: a crossing about every 150 m; at each you stop with a probability and for a
  * gamma-distributed wait that depend on the hour (busier traffic → more red lights and longer waits). The waits are
- * real v = 0 holds in the plan ([crossingStops]) of trip steps. Their expected total is added to the time mean
- * only for the standard speeds (3); with a router's ETA the waits have to fit inside it.
+ * real v = 0 holds in the plan ([crossingStops]) of trip steps; a single route has none. Their expected total is
+ * added to the time mean only where they happen and only for the standard speeds (3); a router's ETA already is the
+ * whole time, so the waits have to fit inside it.
  *
- * Time: CV 12 % around the mean (±3 sd, ≥ physical minimum, ≤ 6 h). Speed: CV 20 % (walk 12 %) around the moving
- * average d / moving time, bounds ±60 % (walk ±30 %), ≤ 100 km/h.
+ * The app's own limits (100 km/h, 6 h, the acceleration) come before the source's time: [Result.limited] says when they
+ * change it. A route that doesn't fit in 6 h at all gives settings that are not feasible (never an exception).
+ *
+ * Time: CV 12 % around the mean (±3 sd, ≥ physical minimum, ≤ 6 h). Speed: CV 20 % (walk 12 %) around the average
+ * (distance / ETA, or the standard speed), bounds ±60 % (walk ±30 %), ≤ 100 km/h.
  */
 object AutoSettings {
     enum class Period(val label: String) { Night("night"), MorningPeak("morning rush"), Day("daytime"), EveningPeak("evening rush") }
 
-    data class Result(val settings: SegmentPlanSettings, val source: String, val expectedWaitS: Double)
+    enum class Source { Traffic, Provider, Standard }
+
+    data class Result(
+        val settings: SegmentPlanSettings,
+        val kind: Source,
+        val source: String,
+        val expectedWaitS: Double,
+        /** The source's time isn't possible within the app's limits: the settings' time is another one. */
+        val limited: Boolean = false,
+    )
 
     const val CROSSING_SPACING_M = 150.0
+    private const val LIMITED = ", adjusted to the speed and time limits"
 
     fun period(epochS: Long, zone: ZoneId): Period {
         val z = Instant.ofEpochSecond(epochS).atZone(zone)
@@ -95,19 +110,23 @@ object AutoSettings {
         departEpochS: Long,
         zone: ZoneId,
         traffic: TrafficAnalysis? = null,
+        /** True for trip steps, which stop at street crossings when walking. */
+        crossings: Boolean = false,
     ): Result {
         val p = period(departEpochS, zone)
         val clock = "%02d:%02d".format(Instant.ofEpochSecond(departEpochS).atZone(zone).hour, Instant.ofEpochSecond(departEpochS).atZone(zone).minute)
         if (traffic != null && profile != RoutingProfile.Walk) {
-            return Result(traffic.settings.copy(autoFromTraffic = true), "TomTom traffic at $clock", 0.0)
+            val st = traffic.settings.copy(autoFromTraffic = true)
+            val limited = Feasibility.tMinPhys(distanceM, st.vMax, st.aMaxMps2) > traffic.totalS * 1.02 || traffic.totalS > CoupledSliders.T_CAP
+            return Result(st, Source.Traffic, "TomTom traffic at $clock" + if (limited) LIMITED else "", 0.0, limited)
         }
-        val wait = if (profile == RoutingProfile.Walk) expectedCrossingWaitS(distanceM, p) else 0.0
+        val wait = if (crossings && profile == RoutingProfile.Walk) expectedCrossingWaitS(distanceM, p) else 0.0
         // The provider's own time is the default (user rule 2026-11-10): time mean = the router's ETA, speed mean =
         // distance / ETA, with no extra factors. Only without an ETA do we fall back to a standard speed for the hour
         // (plus the expected crossing waits when walking).
         val fromProvider = providerEtaS != null && providerEtaS > 0
         val (moving, source) = when {
-            fromProvider -> providerEtaS!! to "route provider's time"
+            fromProvider -> providerEtaS to "route provider's time"
             else -> distanceM / (standardKmh(profile, p) / 3.6) to "standard ${p.label} speed at $clock"
         }
         val sourceLabel = if (wait > 0 && !fromProvider) "$source + crossings" else source
@@ -122,7 +141,8 @@ object AutoSettings {
         val tMean = if (fromProvider) moving else moving + wait
         val sd = 0.12 * tMean
         val tPhys = Feasibility.tMinPhys(distanceM, vHi, preset.aMps2) * 1.02
-        val tLo = max(tPhys, tMean - 3 * sd)
+        // Too long for 6 h even at the top speed: keep a valid range, which then simply isn't feasible.
+        val tLo = max(tPhys, tMean - 3 * sd).coerceAtMost(CoupledSliders.T_CAP - 600)
         val tHi = min(CoupledSliders.T_CAP, max(tLo + 60, tMean + 3 * sd))
         val tM = tMean.coerceIn(tLo + 1e-3 * (tHi - tLo), tHi - 1e-3 * (tHi - tLo))
         val timeG = BoundedGamma.withMeanVariance(tLo, tHi, tM, sd * sd)
@@ -132,6 +152,7 @@ object AutoSettings {
             aMaxMps2 = preset.aMps2,
             accelPreset = preset,
         )
-        return Result(settings, sourceLabel, wait)
+        val limited = abs(tM - tMean) > max(1.0, 0.02 * tMean) || !settings.feasibility(distanceM).feasible
+        return Result(settings, if (fromProvider) Source.Provider else Source.Standard, sourceLabel + if (limited) LIMITED else "", wait, limited)
     }
 }

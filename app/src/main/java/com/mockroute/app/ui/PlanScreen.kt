@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mockroute.core.dist.BoundedGamma
 import com.mockroute.core.plan.AccelerationPreset
+import com.mockroute.core.plan.AutoSettings
 import com.mockroute.core.plan.CenterKind
 import com.mockroute.core.plan.CoupledSliders
 import com.mockroute.core.plan.Feasibility
@@ -61,6 +62,7 @@ fun PlanScreen(vm: MainViewModel, onBack: () -> Unit, indoor: Boolean = false) {
     val zoneState by vm.zone.state.collectAsStateWithLifecycle()
     val p = if (indoor) zonePlan else routePlan
     val custom by (if (indoor) vm.zoneCustomPlan else vm.customPlan).collectAsStateWithLifecycle()
+    val automatic by vm.automatic.collectAsStateWithLifecycle()
     val streets = zoneState.def.kind == com.mockroute.core.zone.ZoneKind.Streets
     val profile = if (!indoor) editor.profile else if (streets) zoneState.def.profile else com.mockroute.core.route.RoutingProfile.Walk
     // Feasibility distance: the route length, or for a zone the shortest inside path A→B.
@@ -91,14 +93,33 @@ fun PlanScreen(vm: MainViewModel, onBack: () -> Unit, indoor: Boolean = false) {
                 when {
                     custom != null && indoor -> "Your own values."
                     custom != null -> "Your own values for this route. A different route starts with automatic values again."
-                    p.autoFromTraffic -> "Automatic, from traffic (TomTom historic). Change anything you like."
                     indoor -> "Standard values. Change anything you like."
-                    else -> "Automatic, from this route's usual time. Change anything you like."
+                    automatic?.kind == AutoSettings.Source.Traffic -> "Automatic, from traffic (TomTom historic). Change anything you like."
+                    automatic?.kind == AutoSettings.Source.Provider -> "Automatic, the route provider's own time. Change anything you like."
+                    automatic == null -> "Standard values. Change anything you like."
+                    else -> "Automatic, the usual speed at this hour (the route has no time of its own). Change anything you like."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
             )
-            FeasibilityBanner(d, p, feasibility, onApply = { c -> update { it.applyCoupled(c) } })
+            if (!indoor && custom == null && automatic?.limited == true) {
+                Text(
+                    "That time isn't possible within the limits (100 km/h, 6 h, the acceleration), so this route takes another one.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            // Without a route there is no distance to compare with.
+            if (indoor || d > 0) FeasibilityBanner(d, p, feasibility, onApply = { c -> update { it.applyCoupled(c) } })
+            // An area can be walked for as long as you like; on a route, average speed and average time can contradict each other.
+            if (!indoor && custom != null) p.paceConflict(d)?.let { real ->
+                Text(
+                    "Your averages don't match: at ${fmtKmh(p.speed.typical())} this route takes ${fmtHmm(d / p.speed.typical())}. " +
+                        "The time comes first, so you'll move at about ${fmtKmh(real)} (${fmtHmm(d / real)}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
 
             GammaCard(
                 title = "Speed",
@@ -169,13 +190,13 @@ private fun FeasibilityBanner(
 private fun issueText(i: Feasibility.Issue, d: Double, p: SegmentPlanSettings, r: Feasibility.Result): String = when (i) {
     Feasibility.Issue.TooSlow ->
         "At most ${fmtKmh(p.vMax)} (a = ${"%.1f".format(Locale.US, p.aMaxMps2)} m/s²) the fastest time is " +
-            "${fmtHmm(r.tMinPhysS)}, longer than t_max ${fmtHmm(p.tMax)}."
+            "${fmtHmm(r.tMinPhysS)}, more than the longest time you allow (${fmtHmm(p.tMax)})."
     Feasibility.Issue.TooShort ->
         "Too short: at least ${fmtKmh(p.vMin)} for at least ${fmtHmm(p.tMin)} covers " +
-            "${formatDistance(p.vMin * p.tMin)} > ${formatDistance(d)}. Lower v_min or t_min."
-    Feasibility.Issue.TimeRangeInverted -> "t_min is above t_max."
-    Feasibility.Issue.SpeedRangeInverted -> "v_min is above v_max."
-    Feasibility.Issue.NoSpeed -> "v_max is 0."
+            "${formatDistance(p.vMin * p.tMin)} > ${formatDistance(d)}. Lower the slowest speed or the shortest time."
+    Feasibility.Issue.TimeRangeInverted -> "The shortest time is above the longest."
+    Feasibility.Issue.SpeedRangeInverted -> "The slowest speed is above the fastest."
+    Feasibility.Issue.NoSpeed -> "The top speed is 0."
 }
 
 /** The linked (v_max, t_max) sliders. Default proposal: keep v_max, raise t_max (rounded up to the minute). */
@@ -191,13 +212,13 @@ private fun CoupledPanel(d: Double, p: SegmentPlanSettings, onApply: (CoupledSli
         return
     }
     Text("Fix it (lowering one raises the other):", style = MaterialTheme.typography.labelLarge)
-    Text("v_max ${fmtKmh(c.vMax)}")
+    Text("${I18n.tr("Top speed")}: ${fmtKmh(c.vMax)}")
     Slider(
         value = (c.vMax * KMH).toFloat(),
         onValueChange = { c = c.withVMax(it.roundToInt() / KMH) },
         valueRange = 0f..100f,
     )
-    Text("t_max ${fmtHmm(c.tMax)}")
+    Text("${I18n.tr("Longest time")}: ${fmtHmm(c.tMax)}")
     val tScale = if (maxOf(c.tMax, c.tFloor) > 3600.0) 360f else 60f
     Slider(
         value = (c.tMax / 60.0).toFloat(),
@@ -258,7 +279,7 @@ private fun GammaCard(
                     SegmentedButton(
                         selected = setting.centerKind == k,
                         onClick = { onChange(setting.copy(centerKind = k)) },
-                        shape = SegmentedButtonDefaults.itemShape(i, CenterKind.entries.size),
+                        shape = SegmentedButtonDefaults.itemShape(i, CenterKind.entries.size, baseShape = com.mockroute.app.ui.theme.AppShapes.Button),
                         icon = {},
                     ) { Text(k.name) }
                 }
@@ -311,7 +332,7 @@ private fun AccelerationCard(
     }
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Acceleration a_max", style = MaterialTheme.typography.titleMedium)
+            Text("Top acceleration", style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val presets = AccelerationPreset.forProfile(profile) +
                     AccelerationPreset.entries.filter { it !in AccelerationPreset.forProfile(profile) }
@@ -330,7 +351,7 @@ private fun AccelerationCard(
                     text = t
                     t.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() }?.let { onChange(it, null) }
                 },
-                label = { Text("a_max (m/s², > 0, no upper cap)") },
+                label = { Text("m/s² (more than 0, no upper limit)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),

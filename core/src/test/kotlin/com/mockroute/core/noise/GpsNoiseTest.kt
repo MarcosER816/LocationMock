@@ -9,6 +9,8 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class GpsNoiseTest {
@@ -17,12 +19,36 @@ class GpsNoiseTest {
 
     private fun percentile(xs: List<Double>, p: Double) = xs.sorted()[((xs.size - 1) * p).toInt()]
 
-    /** 1 hour stationary under open sky: error size matches the reported accuracy; autocorrelation ≈ φ. */
+    /** The default: a metre or less from the true path, everywhere, with no jumps and no gaps (as Google Maps shows it). */
+    @Test
+    fun realisticStaysWithinAMetre() {
+        for (env in Environment.entries) for (seed in 1L..5L) {
+            val m = GpsNoiseModel(realistic, seed)
+            val err = ArrayList<Double>()
+            var last: LatLon? = null
+            var step = 0.0
+            repeat(3600) {
+                val f = assertNotNull(m.next(still, env), "no missed fixes")
+                assertFalse(f.multipath)
+                val e = GeoMath.haversineMeters(still.position, f.state.position)
+                assertTrue(e <= 1.001, "$env: $e m")
+                assertTrue(e <= f.state.accuracyM, "the reported accuracy covers it")
+                assertTrue(f.state.accuracyM in 1.5..15.0, "$env accuracy ${f.state.accuracyM}")
+                err += e
+                last?.let { step = maxOf(step, GeoMath.haversineMeters(it, f.state.position)) }
+                last = f.state.position
+            }
+            assertTrue(err.average() in 0.15..0.65, "$env mean error ${err.average()}")
+            assertTrue(step < 0.7, "$env: moved $step m in one second while standing still")
+        }
+    }
+
+    /** Heavy, 1 hour stationary under open sky: error size matches the reported accuracy; autocorrelation ≈ φ. */
     @Test
     fun stationaryOpenSkyIsConsistent() {
         val phi = exp(-1.0 / 30.0)
         for (seed in listOf(1L, 2L, 3L, 4L, 5L)) {
-            val m = GpsNoiseModel(realistic, seed)
+            val m = GpsNoiseModel(NoiseSettings(preset = NoisePreset.Heavy), seed)
             val err = ArrayList<Double>()
             val east = ArrayList<Double>()
             val acc = ArrayList<Double>()
@@ -42,12 +68,8 @@ class GpsNoiseTest {
                 den += (east[i] - mean) * (east[i] - mean)
                 if (i > 0) num += (east[i] - mean) * (east[i - 1] - mean)
             }
-            val rho = num / den
-            assertEquals(phi, rho, 0.05, "seed $seed lag-1 autocorrelation")
-            // It wanders (not frozen) but stays plausible for open sky.
-            assertTrue(err.max() < 25.0 && err.toSet().size > 3000)
-            assertTrue(acc.all { it in 3.0..8.0 }, "accuracy range ${acc.min()}..${acc.max()}")
-            println("seed $seed: p68 error %.2f m, median accuracy %.2f m, lag-1 %.3f (φ %.3f)".format(p68, medAcc, rho, phi))
+            assertEquals(phi, num / den, 0.05, "seed $seed lag-1 autocorrelation")
+            assertTrue(err.max() <= 8.01 && err.toSet().size > 3000)
         }
     }
 
@@ -85,19 +107,18 @@ class GpsNoiseTest {
                 // No teleports except configured jumps: without multipath the error stays within ~6σ (+ ramp).
                 if (!f.multipath) {
                     val err = GeoMath.haversineMeters(truth.position, s.position)
-                    assertTrue(err < 6.5 * 12.0 * 1.7 * 2.5, "error $err m at t=$t ($preset)")
+                    assertTrue(err <= if (preset == NoisePreset.Heavy) 40.1 else 1.001, "error $err m at t=$t ($preset)")
                 }
                 if (truth.speedMps < 0.5) assertEquals(150.0, f.bearingAccuracyDeg)
             }
-            if (preset == NoisePreset.Light) assertEquals(0, jumps) else assertTrue(jumps > 0, "$preset should have multipath")
-            assertTrue(missed in 1..400, "$preset missed $missed")
+            if (preset == NoisePreset.Heavy) assertTrue(jumps > 0 && missed in 1..400, "$preset: $jumps jumps, $missed missed") else assertEquals(0, jumps + missed)
         }
     }
 
     @Test
     fun indoorIsWorseThanUrbanIsWorseThanOpenSky() {
         fun meanError(env: Environment): Pair<Double, Double> {
-            val m = GpsNoiseModel(NoiseSettings(preset = NoisePreset.Light), 7) // Light: no multipath
+            val m = GpsNoiseModel(NoiseSettings(), 7) // no multipath
             var e = 0.0
             var a = 0.0
             var n = 0
@@ -138,7 +159,7 @@ class GpsNoiseTest {
             if (fa != null && fa.multipath && !seenJump) {
                 seenJump = true
                 val err = GeoMath.haversineMeters(still.position, fa.state.position)
-                assertTrue(fa.state.accuracyM > 6.0 * 1.7 + 5, "accuracy ${fa.state.accuracyM} during a $err m jump")
+                assertTrue(fa.state.accuracyM > 9.0 + 5, "accuracy ${fa.state.accuracyM} during a $err m jump")
             }
         }
         assertTrue(seenJump)

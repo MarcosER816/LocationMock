@@ -45,9 +45,9 @@ Use the toolbar at the top of the map:
 - **Trace:** tap point after point; each stretch is routed along the streets. **Undo** / **Clear**.
 - **Draw:** the same, but with straight lines.
 
-The route is coloured by speed: green = slow, yellow = average, red = fast. A label shows the total time. The first
+The route is coloured by its own speeds: green = its slowest, yellow = its average, red = its fastest. A label shows the total time. The first
 plan takes the time the route provider gives; **Shuffle** makes a different one around it, and **Keep duration**
-keeps the time while shuffling. Tap the line to see the speed and arrival time at that spot (in Trace and Draw,
+keeps the time you see while shuffling. Tap the line to see the speed and arrival time at that spot (in Trace and Draw,
 long-press it: a tap adds a point). **Start** moves your mocked location along the route.
 
 ## Speed & time
@@ -55,11 +55,12 @@ Everything is automatic until you change it: the provider's time for this route,
 Bus with a TomTom key. To use your own values, tap **Speed & time** in the route panel: set the speed range and the
 time range, and shape each one with a mean/mode and a consistency (higher = steadier), shown as live curves. Pick an
 acceleration preset or type a value. A green banner means it's possible. A red one explains why it isn't and offers
-two linked sliders (top speed ↔ longest time) plus **Apply**. Your own values are for that route only: a different
+two linked sliders (top speed ↔ longest time) plus **Apply**. If your average speed and your average time don't match
+each other, the time decides and the screen says at what speed you will really move. Your own values are for that route only: a different
 route starts automatic again. **Reset to automatic** goes back.
 
 ## Traffic (Car/Bus)
-With a free TomTom key (Settings → Traffic), Car and Bus routes get typical traffic for your departure time. Tap
+With a free TomTom key (Settings → Traffic (Car/Bus)), Car and Bus routes get typical traffic for your departure time. Tap
 **Depart …** to choose it. The app predicts the trip duration and marks the worst congestion points in red
 ("≈ 08:14, 14 km/h, +4 min"). One prediction uses at most 12 of the 2,500 free daily TomTom requests, and is reused
 for 7 days.
@@ -89,9 +90,9 @@ the notification shows the current step, and **Skip** (**Next step** in the noti
 If a trip is interrupted (for example, the phone closed the app), the map offers **Resume trip** when you come back.
 
 ## GPS noise
-Settings → **GPS noise** (Off / Light / Realistic / Heavy): the simulated location jitters like a real phone's
-GPS, with a changing accuracy circle, larger errors indoors, occasional short jumps near buildings and a few
-missed fixes. Each environment has its own strength slider; the **Debug overlay** shows the true path against the
+Settings → **GPS noise**. **Realistic** (the default): the dot drifts slowly and stays within a metre of the true
+path, as Google Maps shows a real phone. **Light:** half of that. **Heavy:** a bad signal, with errors of several
+metres, jumps and missed fixes. **Off:** a perfect line. Each environment has its own strength slider; the **Debug overlay** shows the true path against the
 reported points.
 
 ## Optional API keys (stored only on your phone)

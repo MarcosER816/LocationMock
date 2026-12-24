@@ -24,22 +24,25 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
    In a timeline the indoor zone's fixed entry is its first corner; a street zone's corners are all free and the
    shape only closes with the fixed entry inside or on the edge.
 7. TIMELINE: chain segments; B of segment i == A of segment i+1 (enforced); first A = real location captured BEFORE
-   mocking (editable). Points are labelled A, B, C, D… Points shared by two steps are FIXED (no editor may move them;
+   mocking (editable, unless the first step is a pause at that point). Points are labelled A, B, C, D… Points shared by two steps are FIXED (no editor may move them;
    to change one, delete the steps after it); only the first and last point move. Steps are added/removed only at
    the start or the end; no reordering. While editing a step, the other steps show in grey (routes as lines, zones
    as a grey heatmap). Default speed & time per route step are data-driven (TomTom traffic at that hour → the
    router's own time as given → standard speed for the hour; walkers wait at some crossings inside that time) until
    the user sets them.
-8. Noise: time-correlated Gauss–Markov error, varying accuracy (open sky ≈3–8 m, urban worse, indoor much worse),
-   occasional multipath jumps, consistent speed/bearing/altitude, 1 Hz.
+8. Noise: slow time-correlated (Gauss–Markov) drift, 1 Hz, consistent speed/bearing/altitude. Default "Realistic": the
+   dot stays within 1 m of the true path everywhere, no jumps, no missed fixes, as Google Maps shows a real phone
+   (user rule 2026-12-24); the reported accuracy stays a normal 3–7 m. "Light" = half. Only "Heavy" has errors of
+   several metres (worse in cities and indoors), multipath jumps and missed fixes.
 
 ## Architecture
 - Gradle multi-module, Kotlin, Compose, minSdk 26, targetSdk/compileSdk 36, JDK 17 toolchain.
 - :core = PURE Kotlin/JVM (no Android imports): geo, truncated gamma, feasibility, sliders, speed profiles, zone
   walkers, road graph, noise, timeline, kotlinx.serialization. Must pass `./gradlew :core:test` without Android SDK.
-- :app = Compose UI, MapLibre Compose, ViewModels, network clients, DataStore/Room, MockLocationService, setup wizard.
+- :app = Compose UI, MapLibre Compose, ViewModels, network clients, DataStore + JSON files, MockLocationService, setup wizard.
 - Interfaces: RoutingProvider (ORS default, GraphHopper alt), TrafficProvider (TomTom default, Google optional),
-  RoadGraphProvider (Overpass), TileStyle (OpenFreeMap liberty + fallback).
+  RoadGraphProvider (Overpass), TileStyle (bundled dark style on OpenFreeMap tiles; liberty = light style and
+  fallback).
 - API keys live ONLY on the device: pasted in app Settings (DataStore). Never committed, never in GitHub secrets,
   never built into the APK (the repo is public and CI artifacts are downloadable). (Changed 2026-11-10 at the
   user's request; previously GitHub secrets → BuildConfig.) The app must work with no keys (walk mode,
@@ -73,7 +76,8 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
   Trip green, errors pink). No dynamic colour, no light theme. Dark map by default.
 - Map (bundled `assets/map_dark.json`, built by `tools/make_map_style.py`): buildings lighter than the streets and
   in 3-D, green areas dark green, water blue.
-- Default speed & time of a route = the provider's values as given; the first plan takes exactly the provider's
+- Default speed & time of a route = the provider's values as given, inside the app's limits (100 km/h, 6 h: these win,
+  and the app says so); the first plan takes exactly the provider's
   time, Shuffle samples around it. Values set by hand belong to that route: a different route is automatic again.
 - Ask before anything that would lose the user's work (replacing an unsaved trip, overwriting or deleting a saved one).
 - Buttons are smooth squares (use the wrappers in `ui/Widgets.kt`; never Material's pill buttons).

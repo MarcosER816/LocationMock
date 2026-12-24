@@ -169,7 +169,7 @@ class ZoneEditor(initial: ZoneDefinition = ZoneDefinition()) {
             Polygon2.Companion.Problem.SelfIntersecting -> return "The outline crosses itself: drag a corner (or Undo) so the edges don't cross."
         }
         fixedPointLeftOutside(_state.value.def.copy(closed = true))?.let {
-            return "Can't close yet: the zone's $it point is outside this shape. Add or drag corners so the shape goes around it (the point may also sit on the edge)."
+            return "Can't close yet: the area's $it point is outside this shape. Add or drag corners so the shape goes around it (the point may also sit on the edge)."
         }
         update { it.copy(closed = true) }
         // Re-snap A/B to the new outline; materialise the default hotspot so it can be edited.
@@ -216,7 +216,7 @@ class ZoneEditor(initial: ZoneDefinition = ZoneDefinition()) {
                 val moved = cur.copy(vertices = cur.vertices.toMutableList().also { it[i] = p })
                 // A closed street zone must keep its fixed start/end inside (or on the edge).
                 if (cur.closed) fixedPointLeftOutside(moved)?.let {
-                    onRefused?.invoke("Can't move that corner: the zone's fixed $it point would be outside the zone.")
+                    onRefused?.invoke("Can't move that corner: the area's fixed $it point would be outside it.")
                     return
                 }
                 update { moved }

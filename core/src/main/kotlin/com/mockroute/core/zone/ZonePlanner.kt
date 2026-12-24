@@ -39,8 +39,8 @@ class ZonePlan(
     val warning: String?,
     /** Shortest inside path A→B (m): the feasibility distance. */
     val shortestPathM: Double,
-    /** Reported horizontal accuracy (indoor 12 m, streets 5 m; Stage 9 models it properly). */
-    val accuracyM: Double = INDOOR_ACCURACY_M,
+    /** Reported horizontal accuracy with GPS noise off: the same everywhere. The noise model replaces it. */
+    val accuracyM: Double = Trajectory.DEFAULT_ACCURACY_M,
     /** Stage 9: Indoor for indoor zones, Urban for street zones. */
     val environment: com.mockroute.core.noise.Environment = com.mockroute.core.noise.Environment.Indoor,
 ) : Trajectory {
@@ -103,11 +103,6 @@ class ZonePlan(
         val speed = if (tSeconds >= durationSeconds) 0.0 else plan.stateAtTime(tSeconds).speedMps
         return KinematicState(ll.lat, ll.lon, Trajectory.DEFAULT_ALTITUDE_M, speed, bearing, accuracyM)
     }
-
-    companion object {
-        /** Reported horizontal accuracy indoors (Stage 9 will model it properly). */
-        const val INDOOR_ACCURACY_M = 12.0
-    }
 }
 
 object ZonePlanner {
@@ -131,6 +126,8 @@ object ZonePlanner {
         val dwellMeanS: Double = 30.0,
         val wobble: Boolean = true,
         val mode: WanderMode = WanderMode.Waypoints,
+        /** "Keep duration": this total time instead of a sampled one. */
+        val targetTimeS: Double? = null,
     )
 
     /** Nearest boundary point: entry/exit are always ON the edge, never inside. */
@@ -161,7 +158,8 @@ object ZonePlanner {
 
         // 1. Time budget T: sampled (or mean), at least the physical minimum over the shortest inside path.
         val timeDist = st.time.distribution()
-        val tSample = if (req.lockTime) timeDist.mean else timeDist.sample(rng)
+        val drawn = timeDist.sample(rng) // always drawn, so fixing the time keeps the same path
+        val tSample = req.targetTimeS ?: if (req.lockTime) st.time.typical() else drawn
         val tLow = Feasibility.tMinPhys(dShort, st.vMax, aMax) * 1.02 + 1.0
         val target = tSample.coerceIn(tLow, max(tLow, st.tMax))
 

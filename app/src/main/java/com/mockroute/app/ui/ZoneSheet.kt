@@ -119,8 +119,8 @@ fun ZoneSheet(
                 ) else Text(
                     (if (state.tool == ZoneTool.Exit && z.exitNotPlaced(def)) "The end point isn't placed yet (it's still on the start point). " else "") +
                     if (streets) "Tap anywhere inside (or on the edge) to place ${if (state.tool == ZoneTool.Entry) "start A" else "end B"}: " +
-                        "it snaps to the nearest road. Drag A/B to move them along the roads."
-                    else "Tap near a wall to place ${if (state.tool == ZoneTool.Entry) "entry A" else "exit B"}: it snaps to the edge " +
+                        "it snaps to the nearest street. Drag A/B to move them along the streets."
+                    else "Tap near a wall to place ${if (state.tool == ZoneTool.Entry) "start A" else "end B"}: it snaps to the edge " +
                         "(never inside). Drag A/B to slide them along the walls.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -238,7 +238,7 @@ private fun RoadsRow(vm: MainViewModel, def: com.mockroute.core.zone.ZoneDefinit
 private fun HotspotControls(vm: MainViewModel, state: ZoneEditorState, onShow3d: () -> Unit) {
     val z = vm.zone
     val comps = state.components()
-    Text("Hotspots are where you tend to be. Tap the map to move the selected one, or drag its circle.", style = MaterialTheme.typography.bodySmall)
+    Text("Favourite spots are where you tend to be. Tap the map to move the selected one, or drag its circle.", style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         comps.indices.forEach { i ->
             FilterChip(selected = state.selected == i, onClick = { z.select(i) }, label = { Text("${i + 1}") })

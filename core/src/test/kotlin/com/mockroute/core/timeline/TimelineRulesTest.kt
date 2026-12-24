@@ -105,9 +105,9 @@ class TimelineRulesTest {
         // No router ETA → standard speed for the hour.
         val std = AutoSettings.forRoute(RoutingProfile.Car, d, null, wedNight, zone)
         assertEquals(d / (40 / 3.6), std.settings.time.distribution().mean, 0.03 * d / (40 / 3.6))
-        // Walking without an ETA: crossing waits make it longer at rush hour than at night.
-        val walkPeak = AutoSettings.forRoute(RoutingProfile.Walk, 1500.0, null, wedPeak, zone)
-        val walkNight = AutoSettings.forRoute(RoutingProfile.Walk, 1500.0, null, wedNight, zone)
+        // A trip step, walking without an ETA: crossing waits make it longer at rush hour than at night.
+        val walkPeak = AutoSettings.forRoute(RoutingProfile.Walk, 1500.0, null, wedPeak, zone, crossings = true)
+        val walkNight = AutoSettings.forRoute(RoutingProfile.Walk, 1500.0, null, wedNight, zone, crossings = true)
         assertTrue(walkPeak.expectedWaitS > walkNight.expectedWaitS && walkPeak.expectedWaitS > 0)
         assertTrue(walkPeak.source.endsWith("+ crossings"))
         // Walking WITH an ETA: the provider's time, unchanged.

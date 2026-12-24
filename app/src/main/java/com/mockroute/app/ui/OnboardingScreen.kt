@@ -30,7 +30,7 @@ private val PAGES = listOf(
     Page("📍", AppColors.Blue, "Pretend to be somewhere else",
         "MockRoute makes your phone report a location you choose: a point, a route along real streets, a walk inside a building or around a neighbourhood."),
     Page("🚶", AppColors.Green, "It moves like a person",
-        "Speeds change with traffic and the time of day, walkers wait at crossings, and the GPS signal jitters like the real thing."),
+        "Speeds change along the way and with traffic, walkers wait at crossings during trips, and the position drifts slightly, as on a real phone."),
     Page("⏱", AppColors.Purple, "Chain a whole day",
         "Build a trip from steps (route, building, streets, pause). Each step starts where the last one ended. Other apps can detect mock locations: use it for testing and privacy only."),
 )

@@ -59,9 +59,10 @@ fun TrafficRow(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(onClick = {}, label = { Text("Traffic: TomTom (historic)") })
             if (status is TrafficStatus.Loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            TextButton(onClick = onRefetch) { Text("Re-fetch") }
+            if (status !is TrafficStatus.NoKey) TextButton(onClick = onRefetch) { Text("Re-fetch") }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Without a key there's no traffic, so the departure time would change nothing.
+        if (status !is TrafficStatus.NoKey) Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { picking = true }) {
                 Text("Depart ${clock(departureEpochS.toDouble())} ${dayLabel(departureEpochS)}")
             }
