@@ -92,9 +92,11 @@ class MockLocationService : Service() {
         tickJob?.cancel()
         spec = newSpec
         trajectory = newSpec.build()
-        // Stage 8: "play from segment k" starts the global clock at that segment.
+        // Stage 8: "Start from here" starts the global clock at that step.
         accumulatedSeconds = (newSpec as? TrajectorySpec.Timeline)?.startOffsetS ?: 0.0
         runningSinceMs = SystemClock.elapsedRealtime()
+        lastState = null
+        lastReported = null
         tickJob = scope.launch {
             if (injector == null) {
                 val inj = MockInjector(this@MockLocationService, useGms)
@@ -117,7 +119,7 @@ class MockLocationService : Service() {
             com.mockroute.app.sim.NoiseDebug.clear()
             com.mockroute.app.sim.TickMonitor.reset()
             lastTickMs = 0
-            acquireWakeLock()
+            tickCount = 0
             tickLoop()
         }
     }
@@ -127,14 +129,18 @@ class MockLocationService : Service() {
     private var wakeLock: android.os.PowerManager.WakeLock? = null
     private val playbackStore by lazy { com.mockroute.app.data.PlaybackStore(this) }
 
-    /** Keeps the CPU awake with the screen off (hours-long trips); released on stop. Capped at 6 h (the trip cap). */
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        wakeLock = runCatching {
-            getSystemService(android.os.PowerManager::class.java)
+    /**
+     * Keeps the CPU awake with the screen off, however long the trip is: each call holds it for [WAKE_LOCK_MS] more,
+     * and the tick loop renews it every minute. Released on stop.
+     */
+    private fun holdWakeLock() {
+        runCatching {
+            val lock = wakeLock ?: getSystemService(android.os.PowerManager::class.java)
                 .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "MockRoute:simulation")
-                .apply { acquire(6L * 60 * 60 * 1000 + 10 * 60 * 1000) }
-        }.getOrNull()
+                .apply { setReferenceCounted(false) }
+                .also { wakeLock = it }
+            lock.acquire(WAKE_LOCK_MS)
+        }
     }
 
     private fun releaseWakeLock() {
@@ -172,8 +178,10 @@ class MockLocationService : Service() {
             val nowMs = SystemClock.elapsedRealtime()
             if (lastTickMs != 0L) com.mockroute.app.sim.TickMonitor.tick(nowMs - lastTickMs)
             lastTickMs = nowMs
+            if (tickCount % 60 == 0) holdWakeLock()
+            val saveNow = tickCount++ % 5 == 0
             (spec as? TrajectorySpec.Timeline)?.let { tl ->
-                if (tickCount++ % 5 == 0) {
+                if (saveNow) {
                     if (traj.isFinished(t)) playbackStore.clear()
                     else playbackStore.save(com.mockroute.app.data.PlaybackStore.Saved(tl.name, t, tl.trajectory.durationSeconds, System.currentTimeMillis()))
                 }
@@ -181,7 +189,8 @@ class MockLocationService : Service() {
             val state = if (runningSinceMs == null) {
                 (lastState ?: traj.stateAt(t)).copy(speedMps = 0.0)
             } else {
-                traj.stateAt(t)
+                // Standing still, a phone keeps pointing where it last moved to (a pause step has no direction).
+                traj.stateAt(t).let { s -> lastState?.takeIf { s.speedMps == 0.0 }?.let { s.copy(bearingDeg = it.bearingDeg) } ?: s }
             }
             // Noise: the error keeps evolving every tick (also while paused/stationary). A null fix = a missed fix:
             // nothing is injected this second.
@@ -213,6 +222,7 @@ class MockLocationService : Service() {
                     status = status,
                     spec = spec,
                     current = lastReported ?: state,
+                    exact = state,
                     elapsedSeconds = t,
                     finished = traj.isFinished(t),
                 )
@@ -314,7 +324,7 @@ class MockLocationService : Service() {
         val timeline = trajectory as? com.mockroute.core.timeline.TimelineTrajectory
         val title = when {
             status == SimStatus.Paused -> "Paused"
-            timeline != null && !finished -> "${spec?.label ?: "Timeline"} · ${timeline.labelAt(elapsedS)}"
+            timeline != null && !finished -> "${spec?.label ?: "Trip"} · ${timeline.labelAt(elapsedS)}"
             finished && spec !is TrajectorySpec.Static -> "Arrived"
             else -> spec?.label ?: "Simulating"
         }
@@ -322,11 +332,8 @@ class MockLocationService : Service() {
         val text = when {
             state == null -> "Starting…"
             durationS != null && durationS > 0 -> {
-                val left = (durationS - elapsedS).coerceAtLeast(0.0).toLong()
-                String.format(
-                    Locale.US, "%.1f km/h · %d%% · %d:%02d:%02d left",
-                    speedKmh, (100 * elapsedS / durationS).toInt().coerceIn(0, 100), left / 3600, (left % 3600) / 60, left % 60,
-                )
+                val left = Units.formatDuration((durationS - elapsedS).coerceAtLeast(0.0))
+                String.format(Locale.US, "%.1f km/h · %d%% · %s left", speedKmh, (100 * elapsedS / durationS).toInt().coerceIn(0, 100), left)
             }
             else -> String.format(Locale.US, "%.1f km/h · %.5f, %.5f", speedKmh, state.lat, state.lon)
         }
@@ -369,6 +376,7 @@ class MockLocationService : Service() {
         private const val CHANNEL_ID = "simulation"
         private const val NOTIFICATION_ID = 42
         private const val TICK_MS = 1000L
+        private const val WAKE_LOCK_MS = 10L * 60 * 1000
         private const val ACTION_START = "com.mockroute.app.START"
         private const val ACTION_PAUSE = "com.mockroute.app.PAUSE"
         private const val ACTION_RESUME = "com.mockroute.app.RESUME"

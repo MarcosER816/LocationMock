@@ -46,7 +46,9 @@ import com.mockroute.core.timeline.IssueKind
 import com.mockroute.core.timeline.Segment
 import com.mockroute.core.timeline.SegmentKind
 import com.mockroute.core.timeline.TimelinePlan
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -66,10 +68,23 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
     val plan = (planState as? TimelinePlanState.Planned)?.plan
     val stale = plan?.isStaleFor(t) == true
     val issues = remember(t) { t.issues() }
+    var question by remember { mutableStateOf<Question?>(null) }
+
+    /** Opens [next] (null = a new, empty trip); asks first if the current trip isn't saved. */
+    fun replaceTrip(next: com.mockroute.core.timeline.Timeline?) = scope.launch {
+        if (!tc.hasUnsavedChanges()) vm.openTrip(next)
+        else question = Question(
+            "Replace the current trip?", "“${t.name}”: ${I18n.tr("its latest changes aren't saved and will be lost. Use “Save as…” first to keep them.")}", "Replace",
+        ) { vm.openTrip(next) }
+    }
 
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }
-            .getOrNull()?.let(vm::importTimeline)
+        if (uri != null) scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+            }
+            if (text == null) vm.showMessage("Can't read that file") else vm.readTrip(text)?.let(::replaceTrip)
+        }
     }
 
     Scaffold { padding ->
@@ -81,7 +96,7 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                 Column(Modifier.weight(1f)) {
                     Text(t.name, style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "${t.size} segment(s)" + (plan?.let { " · ${PlanController.durationLabel(it.totalS)}" } ?: ""),
+                        "${t.size} ${I18n.tr(if (t.size == 1) "step" else "steps")}" + (plan?.let { " · ${PlanController.durationLabel(it.totalS)}" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -103,7 +118,7 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                         color = MaterialTheme.colorScheme.outline,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = tc::anchorToRealLocation) { Text("Use my location") }
+                        TextButton(onClick = { tc.anchorToRealLocation()?.let(vm::showMessage) }) { Text("Use my location") }
                         TextButton(onClick = {
                             vm.showTimelineOnMap(true)
                             onEditOnMap()
@@ -162,11 +177,11 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
 
             when (val ps = planState) {
                 is TimelinePlanState.Planning -> {
-                    Text("Planning segment ${ps.segment + 1} of ${ps.of}…", style = MaterialTheme.typography.bodySmall)
+                    Text("${I18n.tr("Preparing step")} ${ps.segment + 1} / ${ps.of}…", style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(progress = { (ps.segment + 1f) / ps.of.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth())
                 }
                 is TimelinePlanState.Planned -> if (stale) {
-                    Text("Changed since planning — Plan all again.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Text("Changed since it was prepared. “Start trip” prepares it again by itself.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 TimelinePlanState.Idle -> Unit
             }
@@ -190,7 +205,7 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                     tc.refreshSaved()
                     showLoad = true
                 }) { Text("Load (${saved.size})") }
-                OutlinedButton(onClick = tc::newTimeline) { Text("New") }
+                OutlinedButton(onClick = { replaceTrip(null) }) { Text("New") }
                 OutlinedButton(onClick = { scope.launch { share(context, vm.exportTimelineJson(), "application/json") } }) { Text("Export JSON") }
                 OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text("Import") }
                 OutlinedButton(
@@ -246,15 +261,16 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
         var name by remember { mutableStateOf(t.name) }
         AlertDialog(
             onDismissRequest = { showSave = false },
-            title = { Text("Save timeline") },
+            title = { Text("Save trip") },
             text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true) },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch {
-                        val n = tc.saveAs(name)
-                        vm.showMessage("Saved “$n”")
-                    }
                     showSave = false
+                    val save = { scope.launch { vm.showMessage("Saved “${tc.saveAs(name)}”") } }
+                    scope.launch {
+                        if (!tc.store.exists(name)) save()
+                        else question = Question("Replace the saved trip?", "“${name.trim()}” ${I18n.tr("is already saved. Replace it with the current trip?")}", "Replace") { save() }
+                    }
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showSave = false }) { Text("Cancel") } },
@@ -263,17 +279,19 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
     if (showLoad) {
         AlertDialog(
             onDismissRequest = { showLoad = false },
-            title = { Text("Saved timelines") },
+            title = { Text("Saved trips") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (saved.isEmpty()) Text("None yet — use “Save as…”.")
                     saved.forEach { e ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = {
-                                scope.launch { runCatching { tc.loadSaved(e.name) }.onFailure { vm.showMessage("Can't load: ${it.message}") } }
                                 showLoad = false
+                                scope.launch { runCatching { tc.store.load(e.name) }.onSuccess(::replaceTrip).onFailure { vm.showMessage("Can't load: ${it.message}") } }
                             }, modifier = Modifier.weight(1f)) { Text(e.name) }
-                            TextButton(onClick = { scope.launch { tc.deleteSaved(e.name) } }) { Text("Delete") }
+                            TextButton(onClick = {
+                                question = Question("Delete the saved trip?", "“${e.name}”", "Delete") { scope.launch { tc.deleteSaved(e.name) } }
+                            }) { Text("Delete") }
                         }
                     }
                 }
@@ -281,7 +299,24 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
             confirmButton = { TextButton(onClick = { showLoad = false }) { Text("Close") } },
         )
     }
+    question?.let { q ->
+        AlertDialog(
+            onDismissRequest = { question = null },
+            title = { Text(q.title) },
+            text = { Text(q.text) },
+            confirmButton = {
+                TextButton(onClick = {
+                    question = null
+                    q.onYes()
+                }) { Text(q.action) }
+            },
+            dismissButton = { TextButton(onClick = { question = null }) { Text("Cancel") } },
+        )
+    }
 }
+
+/** Something that can't be undone, to confirm before doing it. */
+private class Question(val title: String, val text: String, val action: String, val onYes: () -> Unit)
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -318,14 +353,14 @@ private fun SegmentCard(
                 Text("$icon  $from → $to · $title", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             }
             val info = when {
-                p != null && p.error == null && plan != null -> {
+                p != null && p.error == null -> {
                     val start = plan.startEpochS + p.startOffsetS
                     "${if (p.distanceM > 0) formatDistance(p.distanceM) + " · " else ""}${PlanController.durationLabel(p.durationS)} · " +
                         "${clock(start)} → ${clock(start + p.durationS)}"
                 }
-                p?.error != null -> "Can't plan: ${p.error}"
-                seg is Segment.Route -> "${formatDistance(GeoMath.haversineMeters(seg.start, seg.end))} straight-line · not planned"
-                else -> if (stale) "changed — plan again" else "not planned yet"
+                p?.error != null -> "Can't prepare: ${p.error}"
+                seg is Segment.Route -> "${formatDistance(GeoMath.haversineMeters(seg.start, seg.end))} in a straight line · not prepared yet"
+                else -> if (stale) "changed since it was prepared" else "not prepared yet"
             }
             Text(info, style = MaterialTheme.typography.bodySmall, color = if (p?.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             p?.warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
@@ -355,7 +390,7 @@ private fun SegmentCard(
                         if (t.canInsertConnector(issue)) TextButton(onClick = { onConnector(issue) }) { Text("Add connector route") }
                     }
                     if (!t.canSnap(issue) && !t.canInsertConnector(issue)) {
-                        Text("That point is fixed: edit the zone's shape so it touches it, or delete the steps after it.", style = MaterialTheme.typography.labelSmall)
+                        Text("That point is fixed: edit the area's shape so it touches it, or delete the steps after it.", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -374,9 +409,9 @@ private fun SegmentCard(
 
 private fun issueText(i: Issue, from: String, to: String): String = when (i.kind) {
     IssueKind.RouteIncomplete -> "Set this route's end point $to (Edit)."
-    IssueKind.ZoneIncomplete -> "Draw and close this zone's shape (Edit)."
-    IssueKind.NotOnEdge -> "Point ${if (i.which == Issue.End.Start) from else to} isn't on the indoor zone's edge."
-    IssueKind.NotInside -> "Point ${if (i.which == Issue.End.Start) from else to} is outside the street zone."
+    IssueKind.ZoneIncomplete -> "Draw and close this area's shape (Edit)."
+    IssueKind.NotOnEdge -> "Point ${if (i.which == Issue.End.Start) from else to} isn't on the building's edge."
+    IssueKind.NotInside -> "Point ${if (i.which == Issue.End.Start) from else to} is outside the streets area."
 }
 
 @Composable

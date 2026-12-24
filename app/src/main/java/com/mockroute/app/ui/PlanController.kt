@@ -1,5 +1,6 @@
 package com.mockroute.app.ui
 
+import com.mockroute.core.Units
 import com.mockroute.core.geo.LatLon
 import com.mockroute.core.plan.PlanRendering
 import com.mockroute.core.plan.SegmentPlanSettings
@@ -21,7 +22,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.roundToLong
 import kotlin.random.Random
 
 /** Everything the map/sheet needs to show a generated plan (rendering precomputed off the main thread). */
@@ -52,6 +52,7 @@ sealed interface PlanStatus {
 class PlanController(
     private val scope: CoroutineScope,
     private val route: StateFlow<Pair<RouteGeometry?, RoutingProfile>>,
+    /** Speed & time set by hand for this route; null = automatic (the provider's values). */
     private val settings: StateFlow<SegmentPlanSettings?>,
     private val traffic: StateFlow<TrafficStatus>,
     /** Router ETA of the current route (for data-driven defaults when the user hasn't set speed & time). */
@@ -104,7 +105,7 @@ class PlanController(
     private suspend fun compute(inp: Inputs): PlanStatus {
         val g = inp.geometry
         if (g == null || g.size < 2 || g.lengthM < 1.0) return PlanStatus.NoRoute
-        // Not set by the user → data-driven: traffic (car/bus with TomTom), router ETA × hour, or standard speed.
+        // Not set by the user → data-driven: traffic (car/bus with TomTom), the router's own time, or a standard speed.
         val st = inp.settings ?: com.mockroute.core.plan.AutoSettings.forRoute(
             inp.profile, g.lengthM, eta(), System.currentTimeMillis() / 1000 + 60, java.time.ZoneId.systemDefault(), inp.traffic,
         ).settings
@@ -113,7 +114,7 @@ class PlanController(
         return withContext(Dispatchers.Default) {
             val plan = SpeedProfileGenerator.generate(
                 SpeedProfileGenerator.Request(
-                    g, st, inp.profile, inp.seed, lockTime = inp.lock,
+                    g, st, inp.profile, inp.seed, lockTime = inp.lock, flexible = inp.settings == null,
                     localMedian = inp.traffic?.let { a -> { s: Double -> a.medianSpeedAt(s) } },
                 ),
             )
@@ -151,16 +152,7 @@ class PlanController(
     }
 
     companion object {
-        /** "1 h 12 min" / "24 min" / "45 s". */
-        fun durationLabel(seconds: Double): String {
-            val total = seconds.roundToLong()
-            val h = total / 3600
-            val m = (total % 3600 + 30) / 60
-            return when {
-                h > 0 -> if (m == 60L) "${h + 1} h 0 min" else "$h h $m min"
-                total >= 60 -> "${(total + 30) / 60} min"
-                else -> "$total s"
-            }
-        }
+        /** "1 h 12 min" / "24 min" / "2 min 30 s" / "45 s". */
+        fun durationLabel(seconds: Double): String = Units.formatDuration(seconds)
     }
 }

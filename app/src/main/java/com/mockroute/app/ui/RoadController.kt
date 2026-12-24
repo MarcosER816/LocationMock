@@ -32,7 +32,7 @@ sealed interface RoadsStatus {
 
 /**
  * Street-zone roads: ONE Overpass query per zone (all road classes for walk + car), cached 30 days. Opening a zone
- * whose roads are cached makes 0 requests; only "Refresh roads" (or a first load) queries. Graphs are built per
+ * whose roads are cached makes 0 requests; only "Update streets" (or a first load) queries. Graphs are built per
  * (shape, profile) on Dispatchers.Default and memoised.
  */
 class RoadController(
@@ -45,7 +45,9 @@ class RoadController(
     val status: StateFlow<RoadsStatus> = _status.asStateFlow()
     private val mutex = Mutex()
 
-    private var graphKey: Triple<List<LatLon>, RoutingProfile, Int>? = null
+    private data class GraphKey(val shape: List<LatLon>, val profile: RoutingProfile, val queried: List<LatLon>, val savedAtMs: Long)
+
+    private var graphKey: GraphKey? = null
     private var graph: RoadGraph? = null
 
     /** Load roads for [def]: from the cache if possible; from Overpass only if [force] or nothing is cached. */
@@ -56,11 +58,12 @@ class RoadController(
                 val polygon = if (!force && def.roadsPolygon.size >= 3) def.roadsPolygon else def.vertices
                 val query = Overpass.query(polygon)
                 if (!force) {
+                    // Already showing exactly these roads.
+                    if ((_status.value as? RoadsStatus.Ready)?.queriedPolygon == polygon) return@withLock
                     client.cached(query)?.let { (body, at) ->
                         _status.value = parse(body, polygon, at, fromCache = true)
                         return@withLock
                     }
-                    if (def.roadsPolygon.isNotEmpty() && _status.value is RoadsStatus.Ready) return@withLock
                 }
                 _status.value = RoadsStatus.Loading
                 _status.value = try {
@@ -85,7 +88,7 @@ class RoadController(
     /** Road graph for the current shape and profile (clipped from the cached ways); null if not available. */
     suspend fun graphFor(def: ZoneDefinition, frame: LocalFrame, polygon: Polygon2): RoadGraph? {
         val ready = _status.value as? RoadsStatus.Ready ?: return null
-        val key = Triple(def.vertices, def.profile, ready.ways.size)
+        val key = GraphKey(def.vertices, def.profile, ready.queriedPolygon, ready.savedAtMs)
         graph?.takeIf { graphKey == key }?.let { return it }
         val g = withContext(Dispatchers.Default) { RoadGraph.build(ready.ways, polygon, frame, def.profile) }
         graph = g
@@ -93,8 +96,11 @@ class RoadController(
         return g
     }
 
-    /** The last built graph (for the overlay and A/B snapping); may lag behind edits by one build. */
-    fun lastGraph(): RoadGraph? = graph
+    /**
+     * The last graph built for the zone [def] (for the overlay and A/B snapping); may lag behind edits by one build.
+     * Null while only another zone's graph exists: its coordinates are relative to that zone's first corner.
+     */
+    fun lastGraph(def: ZoneDefinition): RoadGraph? = graph?.takeIf { graphKey?.shape?.firstOrNull() == def.vertices.firstOrNull() }
 
     /** True if the shape extends beyond the polygon the roads were fetched for. */
     fun coverageStale(def: ZoneDefinition): Boolean {

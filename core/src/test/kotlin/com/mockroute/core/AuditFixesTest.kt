@@ -135,6 +135,8 @@ class AuditFixesTest {
         val timeout = """{"elements":[],"remark":"runtime error: Query timed out in \"query\" at line 3 after 61 seconds."}"""
         assertTrue("timed out" in assertFailsWith<Overpass.ServerProblem> { Overpass.parse(timeout) }.message!!)
         assertEquals(0, Overpass.parse("""{"elements":[]}""").size)
+        assertTrue("timed out" in Overpass.problem(timeout)!!)
+        assertNull(Overpass.problem("""{"elements":[{"type":"way","id":1,"tags":{"name":"x"}}]}"""))
     }
 
     @Test

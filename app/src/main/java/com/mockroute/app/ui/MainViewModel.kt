@@ -19,8 +19,6 @@ import com.mockroute.app.sim.SimulationRepository
 import com.mockroute.app.sim.SimulationState
 import com.mockroute.app.sim.TrajectorySpec
 import com.mockroute.core.geo.LatLon
-import com.mockroute.core.plan.AccelerationPreset
-import com.mockroute.core.plan.CoupledSliders
 import com.mockroute.core.plan.SegmentPlanSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,7 +29,9 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -76,73 +76,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         editor.setMode(mode, realLatLon())
     }
 
-    /** Temporary Stage 2 playback: constant speed along the edited route. */
-    fun playRoute() {
-        val st = editor.state.value
-        val geometry = st.result?.geometry
-        if (geometry == null || geometry.size < 2 || geometry.lengthM < 1.0) {
-            _message.value = "Draw a route first"
-            return
-        }
-        startWith { alt, _ -> TrajectorySpec.Polyline(geometry, st.playSpeedKmh / 3.6, alt) }
+    /** Trace ([snap] to the streets) or free drawing. */
+    fun startTracing(snap: Boolean) {
+        _selected.value = null
+        editor.startTracing(snap)
     }
 
     fun setRoutingProvider(id: String) = viewModelScope.launch { repo.setRoutingProvider(id) }
     fun setOrsKey(key: String) = viewModelScope.launch { repo.setOrsApiKey(key) }
     fun setGraphHopperKey(key: String) = viewModelScope.launch { repo.setGraphHopperApiKey(key) }
-    // ---- Stage 3: speed / time / acceleration plan for the current segment --------------------------
-
-    private val _plan = MutableStateFlow<SegmentPlanSettings?>(null)
-    val plan: StateFlow<SegmentPlanSettings?> = _plan.asStateFlow()
-
-    /** Length of the segment being planned (the geometry that will actually be played). */
-    fun segmentDistance(): Double? = editor.state.value.result?.geometry?.lengthM
-
-    /** Set when the user touches Speed & time while editing a timeline step (only then are settings saved). */
-    private var settingsEditedInSegment = false
-
-    /** User edits: clear the "auto, from traffic" flag. */
-    fun updatePlan(transform: (SegmentPlanSettings) -> SegmentPlanSettings) {
-        val cur = _plan.value ?: defaultPlan()
-        _plan.value = transform(cur).copy(autoFromTraffic = false)
-        if (_editingSegment.value != null) settingsEditedInSegment = true
-    }
-
-    fun resetPlan() {
-        _plan.value = defaultPlan()
-        if (_editingSegment.value != null) settingsEditedInSegment = true
-    }
-
-    fun applyCoupled(c: CoupledSliders) = updatePlan { it.applyCoupled(c) }
-
-    /** Data-driven defaults for the current route (see AutoSettings): traffic → router ETA × hour → standard speed. */
-    private fun defaultPlan(): SegmentPlanSettings {
-        val st = editor.state.value
-        val d = segmentDistance() ?: return SegmentPlanSettings.defaults(st.profile, 1000.0)
-        val analysis = (traffic.status.value as? TrafficStatus.Ready)?.takeIf { it.geometry == st.result?.geometry }?.analysis
-        return com.mockroute.core.plan.AutoSettings.forRoute(
-            st.profile, d, st.result?.durationS, System.currentTimeMillis() / 1000 + 60, java.time.ZoneId.systemDefault(), analysis,
-        ).settings
-    }
-
-    private fun initPlan() {
-        viewModelScope.launch {
-            _plan.value = repo.segmentPlan.first() // may be null → defaults on first open
-            // Persist edits, debounced (sliders emit many values).
-            _plan.filterNotNull().drop(1).debounce(500).collect { repo.setSegmentPlan(it) }
-        }
-        // Switching Walk/Car/Bus picks that profile's default acceleration preset.
-        viewModelScope.launch {
-            editor.state.map { it.profile }.distinctUntilChanged().drop(1).collect { p ->
-                if (_plan.value != null) {
-                    val preset = AccelerationPreset.defaultFor(p)
-                    updatePlan { it.copy(aMaxMps2 = preset.aMps2, accelPreset = preset) }
-                }
-            }
-        }
-    }
-
-    // ---- Stage 4: generated speed plan ------------------------------------------------------------
 
     private val routeForPlan: StateFlow<Pair<com.mockroute.core.route.RouteGeometry?, com.mockroute.core.route.RoutingProfile>> =
         editor.state.map { it.result?.takeUnless { r -> it.loading }?.geometry to it.profile }
@@ -151,12 +93,72 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Stage 5: traffic --------------------------------------------------------------------------
     val trafficCache = com.mockroute.app.net.TrafficDiskCache(app)
-    val traffic = TrafficController(viewModelScope, repo, trafficCache, routeForPlan, settings) { analysis ->
-        // Fill the Stage 3 settings ("auto, from traffic"); everything stays editable.
-        _plan.value = analysis.settings.copy(correlationLengthM = _plan.value?.correlationLengthM)
+    val traffic = TrafficController(viewModelScope, repo, trafficCache, routeForPlan, settings)
+
+    // ---- Stage 3: speed / time / acceleration of the route being edited ------------------------------
+
+    /** Values set by hand; null = automatic (the provider's values for this route). */
+    private val _custom = MutableStateFlow<SegmentPlanSettings?>(null)
+    val customPlan: StateFlow<SegmentPlanSettings?> = _custom.asStateFlow()
+
+    /** The route [_custom] was set for: another route starts with its own automatic values. */
+    private var customRoute: RouteId? = null
+
+    private data class RouteId(val points: List<LatLon>, val profile: com.mockroute.core.route.RoutingProfile) {
+        /** Same route, also when a point (or the phone's real location) moved just a few metres. */
+        fun sameAs(o: RouteId) = profile == o.profile && points.size == o.points.size &&
+            points.indices.all { com.mockroute.core.geo.GeoMath.haversineMeters(points[it], o.points[it]) < 30.0 }
     }
 
-    val planner = PlanController(viewModelScope, routeForPlan, _plan, traffic.status) { editor.state.value.result?.durationS }
+    /** Null while no route is being edited (looking at the map, or an area). */
+    private fun routeId(st: RouteEditorState): RouteId? = when (st.mode) {
+        EditMode.PointToPoint -> RouteId(listOfNotNull(st.a, st.b), st.profile)
+        EditMode.Streets -> RouteId(st.waypoints, st.profile)
+        EditMode.Explore, EditMode.Indoor -> null
+    }
+
+    /** What the route uses now: the hand-set values or the automatic ones. */
+    val plan: StateFlow<SegmentPlanSettings> = combine(_custom, routeForPlan, traffic.status) { custom, _, _ -> custom ?: automaticPlan() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SegmentPlanSettings.defaults(com.mockroute.core.route.RoutingProfile.Walk, 1000.0))
+
+    fun updatePlan(transform: (SegmentPlanSettings) -> SegmentPlanSettings) {
+        customRoute = routeId(editor.state.value)
+        _custom.value = transform(_custom.value ?: automaticPlan()).copy(autoFromTraffic = false)
+    }
+
+    /** Back to the provider's values. */
+    fun resetPlan() {
+        _custom.value = null
+    }
+
+    fun setProfile(p: com.mockroute.core.route.RoutingProfile) {
+        if (p == editor.state.value.profile) return
+        resetPlan() // walking values make no sense by car
+        editor.setProfile(p)
+    }
+
+    /** Data-driven values for the current route (see AutoSettings): traffic → the router's own time → standard speed. */
+    private fun automaticPlan(): SegmentPlanSettings {
+        val st = editor.state.value
+        val g = st.result?.geometry ?: return SegmentPlanSettings.defaults(st.profile, 1000.0)
+        val analysis = (traffic.status.value as? TrafficStatus.Ready)?.takeIf { it.geometry == g }?.analysis
+        return com.mockroute.core.plan.AutoSettings.forRoute(
+            st.profile, g.lengthM, st.result?.durationS, System.currentTimeMillis() / 1000 + 60, java.time.ZoneId.systemDefault(), analysis,
+        ).settings
+    }
+
+    private fun initPlan() {
+        // Hand-set values belong to the route they were set for. Trip steps keep theirs until "Reset to automatic".
+        viewModelScope.launch {
+            editor.state.map(::routeId).distinctUntilChanged().collect { id ->
+                val mine = customRoute
+                if (id != null && _editingSegment.value == null && _custom.value != null && (mine == null || !id.sameAs(mine))) resetPlan()
+            }
+        }
+    }
+
+    // ---- Stage 4: generated speed plan ------------------------------------------------------------
+    val planner = PlanController(viewModelScope, routeForPlan, _custom, traffic.status) { editor.state.value.result?.durationS }
 
     /** Diagnostics: route cache key, cached samples on disk, last cache problem. */
     fun trafficCacheInfo(status: TrafficStatus): String {
@@ -169,38 +171,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val zone = ZoneEditor()
     private val zoneDef: StateFlow<com.mockroute.core.zone.ZoneDefinition> =
         zone.state.map { it.def }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, com.mockroute.core.zone.ZoneDefinition())
-    private val _zonePlanSettings = MutableStateFlow(SegmentPlanSettings.zoneDefaults())
-    val zonePlanSettings: StateFlow<SegmentPlanSettings> = _zonePlanSettings.asStateFlow()
+    /** Speed & time of the area set by hand; null = the standard ones for its kind and profile. */
+    private val _zoneCustom = MutableStateFlow<SegmentPlanSettings?>(null)
+    val zoneCustomPlan: StateFlow<SegmentPlanSettings?> = _zoneCustom.asStateFlow()
+    val zonePlanSettings: StateFlow<SegmentPlanSettings> = combine(_zoneCustom, zoneDef) { custom, d -> custom ?: standardZonePlan(d) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SegmentPlanSettings.zoneDefaults())
+
+    private fun standardZonePlan(d: com.mockroute.core.zone.ZoneDefinition): SegmentPlanSettings =
+        if (d.kind == com.mockroute.core.zone.ZoneKind.Indoor) SegmentPlanSettings.zoneDefaults() else SegmentPlanSettings.streetDefaults(d.profile)
+
     // Stage 7: street-zone roads (Overpass, cached 30 days).
     val overpass = com.mockroute.app.net.OverpassClient(app)
     val roads = RoadController(viewModelScope, repo, overpass) { polygon -> zone.setRoadsPolygon(polygon) }
-    val zonePlanner = ZonePlanController(viewModelScope, zoneDef, _zonePlanSettings, roads)
+    val zonePlanner = ZonePlanController(viewModelScope, zoneDef, zonePlanSettings, roads)
 
     fun overpassRequestsToday(s: com.mockroute.app.data.AppSettings?): Int =
         if (s != null && s.overpassRequestDay == java.time.LocalDate.now().toString()) s.overpassRequestCount else 0
 
-    /** Manual "Refresh roads": exactly one Overpass query for the current shape. */
+    /** Manual "Update streets": exactly one Overpass query for the current shape. */
     fun refreshRoads() = roads.load(zone.state.value.def, force = true, requestsToday = overpassRequestsToday(settings.value))
 
     fun setZoneKind(kind: com.mockroute.core.zone.ZoneKind) {
+        if (kind == zone.state.value.def.kind) return
+        _zoneCustom.value = null
         zone.setKind(kind)
-        _zonePlanSettings.value = if (kind == com.mockroute.core.zone.ZoneKind.Indoor) SegmentPlanSettings.zoneDefaults()
-        else SegmentPlanSettings.streetDefaults(zone.state.value.def.profile)
     }
 
     fun setZoneProfile(p: com.mockroute.core.route.RoutingProfile) {
+        if (p == zone.state.value.def.profile) return
+        _zoneCustom.value = null
         zone.setProfile(p)
-        if (zone.state.value.def.kind == com.mockroute.core.zone.ZoneKind.Streets) _zonePlanSettings.value = SegmentPlanSettings.streetDefaults(p)
     }
 
     fun updateZonePlan(transform: (SegmentPlanSettings) -> SegmentPlanSettings) {
-        _zonePlanSettings.value = transform(_zonePlanSettings.value)
-        if (_editingSegment.value != null) settingsEditedInSegment = true
+        _zoneCustom.value = transform(_zoneCustom.value ?: standardZonePlan(zone.state.value.def))
     }
 
     fun resetZonePlan() {
-        _zonePlanSettings.value = SegmentPlanSettings.zoneDefaults()
-        if (_editingSegment.value != null) settingsEditedInSegment = true
+        _zoneCustom.value = null
     }
 
     /** Feasibility distance for the zone: the shortest inside path A→B. */
@@ -221,14 +229,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // and snap A/B to the nearest road once the graph exists.
         viewModelScope.launch {
             zoneDef.map { Triple(it.kind, it.closed, it.roadsPolygon) }.distinctUntilChanged().collect { (kind, closed, _) ->
-                if (kind == com.mockroute.core.zone.ZoneKind.Streets && closed && roads.status.value !is RoadsStatus.Loading) {
+                if (kind == com.mockroute.core.zone.ZoneKind.Streets && closed) {
                     roads.load(zone.state.value.def, force = false, requestsToday = overpassRequestsToday(settings.value))
                 }
             }
         }
         viewModelScope.launch {
             zonePlanner.status.collect {
-                val g = roads.lastGraph()
+                val g = roads.lastGraph(zone.state.value.def)
                 val f = zone.state.value.frame
                 val hadSnapper = zone.roadSnapper != null
                 zone.roadSnapper = if (g != null && f != null && g.nodeCount > 0) { p ->
@@ -240,9 +248,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             repo.zoneDefinition()?.let(zone::load)
-            repo.zonePlan()?.let { _zonePlanSettings.value = it }
-            launch { zoneDef.drop(1).debounce(500).collect { repo.setZoneDefinition(it) } }
-            launch { _zonePlanSettings.drop(1).debounce(500).collect { repo.setZonePlan(it) } }
+            // Older versions also stored the standard values: only different ones are the user's own.
+            _zoneCustom.value = repo.zonePlan()?.takeIf { p ->
+                p != SegmentPlanSettings.zoneDefaults() && com.mockroute.core.route.RoutingProfile.entries.none { p == SegmentPlanSettings.streetDefaults(it) }
+            }
+            // While a trip step is open the editor holds the step's area, not this one.
+            launch { zoneDef.drop(1).debounce(500).collect { if (_editingSegment.value == null) repo.setZoneDefinition(it) } }
+            launch { _zoneCustom.drop(1).debounce(500).collect { if (_editingSegment.value == null) repo.setZonePlan(it) } }
         }
     }
 
@@ -258,25 +270,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val editingSegment: StateFlow<Int?> = _editingSegment.asStateFlow()
     private var savedRouteEditor: RouteEditorState? = null
     private var savedZone: com.mockroute.core.zone.ZoneDefinition? = null
-    private var savedPlan: SegmentPlanSettings? = null
-    private var savedZonePlan: SegmentPlanSettings? = null
+    private var savedCustom: SegmentPlanSettings? = null
+    private var savedCustomRoute: RouteId? = null
+    private var savedZoneCustom: SegmentPlanSettings? = null
 
     private val _timelineOnMap = MutableStateFlow(false)
     val timelineOnMap: StateFlow<Boolean> = _timelineOnMap.asStateFlow()
     fun showTimelineOnMap(on: Boolean) {
+        if (on) finishEditingSegment(apply = true) // the map can only show one of the two
         _timelineOnMap.value = on
         if (on) setEditMode(EditMode.Explore)
     }
 
     /** Opens segment [i] in the Route or Zone editor on the map (pauses are edited in a dialog). */
     fun editSegment(i: Int) {
+        finishEditingSegment(apply = true) // keep the changes of a step that was still open
         val seg = timelines.timeline.value.segments.getOrNull(i) ?: return
+        if (seg is com.mockroute.core.timeline.Segment.Pause) return
+        pendingStart = null // a trip still being prepared shouldn't start while a step is open
+        _editingSegment.value = i // first: from here on, the editors hold the step
         savedRouteEditor = editor.state.value
         savedZone = zone.state.value.def
-        savedPlan = _plan.value
-        savedZonePlan = _zonePlanSettings.value
-        _editingSegment.value = i
-        settingsEditedInSegment = false
+        savedCustom = _custom.value
+        savedCustomRoute = customRoute
+        savedZoneCustom = _zoneCustom.value
         _timelineOnMap.value = false
         val tl = timelines.timeline.value
         val lockStart = tl.startFixed(i)
@@ -284,14 +301,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         when (seg) {
             is com.mockroute.core.timeline.Segment.Route -> {
                 val mode = if (seg.mode == com.mockroute.core.timeline.RouteMode.PointToPoint) EditMode.PointToPoint else EditMode.Streets
+                _custom.value = seg.settings
                 editor.loadSegment(mode, seg.mode != com.mockroute.core.timeline.RouteMode.FreeDraw, seg.start, seg.end, seg.waypoints, seg.profile, lockStart, lockEnd)
-                _plan.value = seg.settings ?: SegmentPlanSettings.defaults(seg.profile, 1000.0)
             }
             is com.mockroute.core.timeline.Segment.IndoorZone -> {
                 zone.lockEntry = lockStart
                 zone.lockExit = lockEnd
                 zone.load(seedFirstCorner(seg.zone, seg.start, lockStart).copy(entry = seg.start, exit = seg.end, kind = com.mockroute.core.zone.ZoneKind.Indoor))
-                _zonePlanSettings.value = seg.settings ?: SegmentPlanSettings.zoneDefaults()
+                _zoneCustom.value = seg.settings
                 editor.setMode(EditMode.Indoor, null)
             }
             is com.mockroute.core.timeline.Segment.StreetZone -> {
@@ -299,10 +316,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 zone.lockExit = lockEnd
                 // Street zones: corners are free; the fixed entry only has to end up inside the closed shape.
                 zone.load(seg.zone.copy(entry = seg.start, exit = seg.end, kind = com.mockroute.core.zone.ZoneKind.Streets))
-                _zonePlanSettings.value = seg.settings ?: SegmentPlanSettings.streetDefaults(seg.zone.profile)
+                _zoneCustom.value = seg.settings
                 editor.setMode(EditMode.Indoor, null)
             }
-            is com.mockroute.core.timeline.Segment.Pause -> _editingSegment.value = null
+            is com.mockroute.core.timeline.Segment.Pause -> Unit
         }
     }
 
@@ -324,18 +341,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val updated: com.mockroute.core.timeline.Segment? = when (seg) {
                 is com.mockroute.core.timeline.Segment.Route -> {
                     val st = editor.state.value
-                    val edited = if (st.mode == EditMode.PointToPoint) {
-                        val a = st.a ?: seg.start
-                        seg.copy(start = a, end = st.b ?: a, waypoints = emptyList(), mode = com.mockroute.core.timeline.RouteMode.PointToPoint, profile = st.profile, settings = keptSettings(seg.settings, _plan.value))
-                    } else {
-                        val w = st.waypoints
-                        if (w.size < 2) seg.copy(profile = st.profile, settings = keptSettings(seg.settings, _plan.value))
-                        else seg.copy(
-                            start = w.first(), end = w.last(), waypoints = w.subList(1, w.size - 1),
-                            mode = if (st.snap) com.mockroute.core.timeline.RouteMode.Streets else com.mockroute.core.timeline.RouteMode.FreeDraw,
-                            profile = st.profile, settings = keptSettings(seg.settings, _plan.value),
-                        )
-                    }
+                    val traced = st.mode == EditMode.Streets
+                    val pts = if (traced) st.waypoints else listOfNotNull(st.a, st.b)
+                    val a = pts.firstOrNull() ?: seg.start
+                    val edited = seg.copy(
+                        start = a, end = pts.lastOrNull() ?: a, waypoints = pts.drop(1).dropLast(1),
+                        mode = when {
+                            !traced -> com.mockroute.core.timeline.RouteMode.PointToPoint
+                            st.snap -> com.mockroute.core.timeline.RouteMode.Streets
+                            else -> com.mockroute.core.timeline.RouteMode.FreeDraw
+                        },
+                        profile = st.profile, settings = _custom.value, // null = automatic
+                    )
                     // Keep the route the editor actually computed (streets), so other steps can show it in grey.
                     val routed = st.result?.takeUnless { st.loading }?.geometry?.simplify(1.0)?.points.orEmpty()
                     val fixedStart = if (timelines.timeline.value.startFixed(i)) seg.start else edited.start
@@ -347,30 +364,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val d = zone.state.value.def
                     val a = d.entry ?: seg.start
                     val b = d.exit ?: seg.end
+                    val st = _zoneCustom.value
                     // The kind chip may have been switched while editing: the segment type follows it.
-                    val prev = (seg as? com.mockroute.core.timeline.Segment.IndoorZone)?.settings ?: (seg as? com.mockroute.core.timeline.Segment.StreetZone)?.settings
-                    val st = keptSettings(prev, _zonePlanSettings.value)
-                    if (d.kind == com.mockroute.core.zone.ZoneKind.Indoor) com.mockroute.core.timeline.Segment.IndoorZone(seg.id, a, b, d, st, seg.seedOffset)
-                    else com.mockroute.core.timeline.Segment.StreetZone(seg.id, a, b, d, st, seg.seedOffset)
+                    if (d.kind == com.mockroute.core.zone.ZoneKind.Indoor) com.mockroute.core.timeline.Segment.IndoorZone(seg.id, a, b, d, st, seg.seedOffset, seg.environment, seg.altitudeM)
+                    else com.mockroute.core.timeline.Segment.StreetZone(seg.id, a, b, d, st, seg.seedOffset, seg.environment, seg.altitudeM)
                 }
                 is com.mockroute.core.timeline.Segment.Pause -> null
             }
             updated?.let { timelines.replaceKeepingFixed(i, it) }
         }
-        _editingSegment.value = null
         zone.lockEntry = false
         zone.lockExit = false
+        _custom.value = savedCustom
+        customRoute = savedCustomRoute
         savedRouteEditor?.let(editor::restore)
         savedZone?.let(zone::load)
-        _plan.value = savedPlan
-        savedZonePlan?.let { _zonePlanSettings.value = it }
+        _zoneCustom.value = savedZoneCustom
         savedRouteEditor = null
         savedZone = null
+        _editingSegment.value = null // last: until here the editors held the step
     }
-
-    /** Speed & time stay automatic (null) unless the user changed them while editing this step. */
-    private fun keptSettings(previous: SegmentPlanSettings?, edited: SegmentPlanSettings?): SegmentPlanSettings? =
-        if (settingsEditedInSegment) edited else previous
 
     /** What to start once the trip has been prepared: (from step, or an exact offset in seconds). */
     private var pendingStart: Pair<Int, Double?>? = null
@@ -380,18 +393,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * yet — or changed since — it is prepared first and then starts by itself: one tap is enough.
      */
     fun playTimeline(fromSegment: Int = 0, offsetS: Double? = null) {
+        finishEditingSegment(apply = true)
         val st = timelines.plan.value as? TimelinePlanState.Planned
         val t = timelines.timeline.value
         val plan = st?.plan
         when {
             t.size == 0 -> _message.value = "Add at least one step to the trip first"
-            plan == null || plan.isStaleFor(t) -> {
+            // A trip prepared long ago would play with the traffic of that hour.
+            plan == null || plan.isStaleFor(t) || (offsetS == null && plan.startEpochS + 30 * 60 < System.currentTimeMillis() / 1000) -> {
                 pendingStart = fromSegment to offsetS
                 _message.value = "Preparing the trip…"
                 timelines.planAll()
             }
             !plan.playable -> _message.value = "Some steps couldn't be prepared: " + plan.segments.mapNotNull { it.error }.joinToString("; ")
             else -> {
+                showTimelineOnMap(true) // see the trip while it plays
                 // Base altitude = the real location's (captured before mocking); steps may override it.
                 startWith { alt, _ ->
                     val traj = plan.trajectory(alt)!!
@@ -403,15 +419,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Launcher shortcut / Quick Settings tile. */
     fun playLastTrip() = viewModelScope.launch {
-        // Wait for the saved trip to be loaded from disk.
-        kotlinx.coroutines.delay(600)
-        playTimeline(0)
+        timelines.loaded.await()
+        if (!simulation.value.isActive) playTimeline(0)
+    }
+
+    /** Replaces the current trip (the screen has asked first if that loses anything). */
+    fun openTrip(t: com.mockroute.core.timeline.Timeline?) {
+        finishEditingSegment(apply = false)
+        pendingStart = null
+        if (!simulation.value.isActive) dismissResume() // it belonged to the previous trip
+        if (t == null) timelines.newTimeline() else timelines.load(t)
     }
 
     // ---- Stage 10: resume after the process was killed, offline state, background test ---------------
     private val playbackStore = com.mockroute.app.data.PlaybackStore(app)
     private val _resumable = MutableStateFlow<com.mockroute.app.data.PlaybackStore.Saved?>(null)
     val resumable: StateFlow<com.mockroute.app.data.PlaybackStore.Saved?> = _resumable.asStateFlow()
+
+    /** Offers "Resume trip" if a trip was interrupted (saved < 12 h ago, not finished). Checked on every return to the app. */
+    fun checkResumable() {
+        if (simulation.value.isActive) return
+        val s = playbackStore.load()
+        val usable = s != null && System.currentTimeMillis() - s.savedAtMs < 12 * 3600_000L && s.elapsedS < s.totalS - 5
+        _resumable.value = s.takeIf { usable }
+        if (s != null && !usable) playbackStore.clear()
+    }
 
     fun resumeTrip() {
         val r = _resumable.value ?: return
@@ -445,22 +477,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _message.value = "Stop the current simulation first"
             return
         }
-        _backgroundTest.value = "Running… lock the screen or switch apps for 10 minutes."
-        simulateHere(real)
+        _backgroundTest.value = "Starting…"
+        val start = simulateHere(real)
         viewModelScope.launch {
-            val started = android.os.SystemClock.elapsedRealtime()
-            while (android.os.SystemClock.elapsedRealtime() - started < 600_000) {
-                kotlinx.coroutines.delay(2_000)
-                if (!simulation.value.isActive && android.os.SystemClock.elapsedRealtime() - started > 8_000) break
+            // Reading the real location can take 10 s, and the service a moment more: only count from there.
+            start.join()
+            fun running() = simulation.value.isActive && simulation.value.spec is TrajectorySpec.Static
+            if (kotlinx.coroutines.withTimeoutOrNull(5_000) { simulation.first { running() } } == null) {
+                _backgroundTest.value = "The test couldn't start."
+                return@launch
             }
+            _backgroundTest.value = "Running… lock the screen or switch apps for 10 minutes."
+            val started = android.os.SystemClock.elapsedRealtime()
+            while (android.os.SystemClock.elapsedRealtime() - started < 600_000 && running()) kotlinx.coroutines.delay(2_000)
             val s = tickStats.value
             val ran = (android.os.SystemClock.elapsedRealtime() - started) / 1000
-            stop()
-            val expected = ran.coerceAtLeast(1)
+            if (running()) stop()
             _backgroundTest.value = when {
-                ran < 590 -> "Stopped after ${ran / 60} min ${ran % 60} s: the simulation was killed or stopped. Check Autostart and battery settings."
-                s.lateTicks == 0 && s.ticks >= expected * 0.97 -> "PASS: ${s.ticks} ticks in 10 min, longest gap ${"%.1f".format(s.maxGapMs / 1000.0)} s. No throttling."
-                else -> "THROTTLED: ${s.ticks} of ~$expected ticks, ${s.lateTicks} late, longest gap ${"%.1f".format(s.maxGapMs / 1000.0)} s. Set battery to “No restrictions”, enable Autostart and lock the app in Recents."
+                ran < 590 -> "Stopped after ${com.mockroute.core.Units.formatDuration(ran.toDouble())}: the simulation was killed or stopped. Check Autostart and battery settings."
+                s.lateTicks == 0 && s.ticks >= ran * 0.97 -> "PASS: ${s.ticks} updates in 10 min, longest gap ${"%.1f".format(s.maxGapMs / 1000.0)} s. The phone didn't slow it down."
+                else -> "SLOWED DOWN: ${s.ticks} of ~$ran updates, ${s.lateTicks} late, longest gap ${"%.1f".format(s.maxGapMs / 1000.0)} s. Set battery to “No restrictions”, enable Autostart and lock the app in Recents."
             }
         }
     }
@@ -471,11 +507,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun finishOnboarding() = viewModelScope.launch { repo.setOnboardingDone() }
 
     private fun initStage10() {
-        // Offer "Resume trip" if a trip was running when the process died (saved < 12 h ago, not finished).
-        playbackStore.load()?.let { s ->
-            val fresh = System.currentTimeMillis() - s.savedAtMs < 12 * 3600_000L
-            if (fresh && s.elapsedS < s.totalS - 5 && !simulation.value.isActive) _resumable.value = s else if (!simulation.value.isActive) playbackStore.clear()
-        }
         // Start automatically once a requested trip has been prepared.
         viewModelScope.launch {
             timelines.plan.collect { st ->
@@ -496,17 +527,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Online / offline.
         runCatching {
-            val cm = getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java)
-            _online.value = cm.activeNetwork != null
-            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: android.net.Network) {
-                    _online.value = true
-                }
-                override fun onLost(network: android.net.Network) {
-                    _online.value = cm.activeNetwork != null
-                }
-            })
+            _online.value = connectivity.activeNetwork != null
+            connectivity.registerDefaultNetworkCallback(networkCallback)
         }
+    }
+
+    private val connectivity by lazy { getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java) }
+    private val networkCallback by lazy {
+        object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                _online.value = true
+            }
+            override fun onLost(network: android.net.Network) {
+                _online.value = connectivity.activeNetwork != null
+            }
+        }
+    }
+
+    override fun onCleared() {
+        runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+        super.onCleared()
     }
 
     fun skipSegment() = com.mockroute.app.mock.MockLocationService.skip(getApplication())
@@ -517,18 +557,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun exportTimelineGpx(): java.io.File? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-        val plan = (timelines.plan.value as? TimelinePlanState.Planned)?.plan ?: return@withContext null
-        val traj = plan.trajectory() ?: return@withContext null
+        val plan = (timelines.plan.value as? TimelinePlanState.Planned)?.plan?.takeUnless { it.isStaleFor(timelines.timeline.value) }
+        val traj = plan?.trajectory(settings.value?.lastRealLocation?.altitudeM ?: 0.0)
+        if (traj == null) {
+            _message.value = "Prepare the trip first"
+            return@withContext null
+        }
         timelineStore.exportFile(timelines.timeline.value.name, "gpx", com.mockroute.core.timeline.Gpx.write(timelines.timeline.value.name, traj, plan.startEpochS))
     }
 
-    fun importTimeline(text: String) {
-        try {
-            timelines.load(com.mockroute.core.timeline.TimelineCodec.decode(text))
-            _message.value = "Timeline imported"
-        } catch (e: com.mockroute.core.timeline.TimelineFormatException) {
-            _message.value = "Import failed: ${e.message}"
-        }
+    /** A trip from an exported file, or null (with a message) if it can't be read. */
+    fun readTrip(text: String): com.mockroute.core.timeline.Timeline? = try {
+        com.mockroute.core.timeline.TimelineCodec.decode(text)
+    } catch (e: com.mockroute.core.timeline.TimelineFormatException) {
+        _message.value = "Import failed: ${e.message}"
+        null
     }
 
     fun setNoise(transform: (com.mockroute.core.noise.NoiseSettings) -> com.mockroute.core.noise.NoiseSettings) = viewModelScope.launch {
@@ -545,11 +588,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         startWith { alt, _ -> TrajectorySpec.Plan(ready.generated.geometry, ready.generated.plan, alt) }
-    }
-
-    /** Ensures a plan exists before the plan screen opens. */
-    fun ensurePlan() {
-        if (_plan.value == null) _plan.value = defaultPlan()
     }
 
     private val _routingTest = MutableStateFlow<String?>(null)
@@ -601,6 +639,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         SimError.NotMockApp -> _notMockAppDialog.value = true
                         is SimError.Other -> _message.value = "Simulation failed: ${s.error.message}"
                     }
+                    checkResumable()
                     SimulationRepository.clearError()
                 }
             }
@@ -673,6 +712,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (from == null) null else TrajectorySpec.StraightLine(from, point, alt)
     }
 
+    /** Emitted each time something starts to play (the trip screen then shows the map). */
+    private val _started = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val started = _started.asSharedFlow()
+
     /** Common pre-flight: disclaimer, mock-app check, capture real location BEFORE mocking, then start. */
     private fun startWith(build: (altitudeM: Double, from: LatLon?) -> TrajectorySpec?) = viewModelScope.launch {
         val ctx = getApplication<Application>()
@@ -689,9 +732,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _message.value = "Grant location permission first (Settings → Check setup)"
             return@launch
         }
-        val sim = simulation.value
-        val (from, alt) = if (sim.isActive && sim.current != null) {
-            sim.current.position to sim.current.altitudeM
+        val exact = simulation.value.takeIf { it.isActive }?.exact
+        val (from, alt) = if (exact != null) {
+            // Continue from the simulated position itself, not from its last noisy reading.
+            exact.position to (s.lastRealLocation?.altitudeM ?: exact.altitudeM)
         } else {
             val real = captureNow()
             real?.let { LatLon(it.lat, it.lon) } to (real?.altitudeM ?: 0.0)
@@ -703,6 +747,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val useGms = (s.gmsMockLayer ?: gmsAvailable) && gmsAvailable
         MockLocationService.start(ctx, spec, useGms)
+        _resumable.value = null
+        _started.tryEmit(Unit)
         _selected.value = null
     }
 

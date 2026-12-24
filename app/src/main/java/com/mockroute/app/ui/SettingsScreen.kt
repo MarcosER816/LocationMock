@@ -99,12 +99,15 @@ private fun NoiseSettingsSection(vm: MainViewModel) {
     Text(
         "Makes the simulated location jitter like a real phone's GPS instead of following a perfect line: a slowly " +
             "wandering error, a changing accuracy circle, occasional jumps near buildings, a few missed fixes. " +
-            "Applies from the next Play.",
+            "Applies from the next Start.",
         style = MaterialTheme.typography.bodySmall,
     )
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         com.mockroute.core.noise.NoisePreset.entries.forEach { p ->
-            androidx.compose.material3.FilterChip(selected = n.preset == p, onClick = { vm.setNoise { it.copy(preset = p) } }, label = { Text(p.label) })
+            androidx.compose.material3.FilterChip(selected = n.preset == p, onClick = { vm.setNoise { it.copy(preset = p) } }, label = {
+                // "Light" is also a map style, with another word in Spanish.
+                Text(if (p == com.mockroute.core.noise.NoisePreset.Light && I18n.spanish) "Light noise" else p.label)
+            })
         }
     }
     if (n.enabled) {
@@ -148,7 +151,7 @@ private fun NoiseSettingsSection(vm: MainViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Debug overlay", style = MaterialTheme.typography.bodyMedium)
-                Text("Show the true path (black), the injected points (purple; red = jump) and the accuracy circle (blue) on the map", style = MaterialTheme.typography.bodySmall)
+                Text("Show the true path (thin line), the reported points (purple; red = jump) and the accuracy circle (blue) on the map", style = MaterialTheme.typography.bodySmall)
             }
             Switch(checked = n.debugOverlay, onCheckedChange = { on -> vm.setNoise { it.copy(debugOverlay = on) } })
         }

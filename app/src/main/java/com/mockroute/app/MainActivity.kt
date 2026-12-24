@@ -27,6 +27,12 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // E.g. back from Developer options after MockRoute had been deselected in the middle of a trip.
+        vm.checkResumable()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)
@@ -34,7 +40,10 @@ class MainActivity : ComponentActivity() {
 
     /** Launcher shortcut / Quick Settings tile: "start my last trip" (the app is visible, so this is a UI action). */
     private fun handle(intent: Intent?) {
-        if (intent?.action == ACTION_PLAY_LAST) vm.playLastTrip()
+        if (intent?.action != ACTION_PLAY_LAST) return
+        // Reopened from Recents, Android repeats the old intent: that isn't a new request to start.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        vm.playLastTrip()
     }
 
     companion object {

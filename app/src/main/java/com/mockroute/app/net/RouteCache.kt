@@ -50,10 +50,18 @@ class RouteCache(context: Context) {
             File(dir, "$key.json").writeText(json.encodeToString(CachedRoute.serializer(), CachedRoute(System.currentTimeMillis(), result)))
             val files = dir.listFiles().orEmpty()
             if (files.size > MAX_ENTRIES) {
-                files.sortedBy { it.name }.take(files.size - MAX_ENTRIES).forEach { it.delete() }
+                // Oldest first, and a few more than needed, so that this doesn't run on every new route.
+                files.sortedBy(::savedAt).take(files.size - MAX_ENTRIES + MAX_ENTRIES / 10).forEach { it.delete() }
             }
         }.onFailure { Log.w("RouteCache", "write failed", it) }
     }
+
+    /** The save time at the start of the file: {"savedAtMs":123,… */
+    private fun savedAt(f: File): Long = runCatching {
+        val head = CharArray(64)
+        val n = f.bufferedReader().use { it.read(head) }
+        String(head, 0, n).substringAfter(':').takeWhile(Char::isDigit).toLong()
+    }.getOrDefault(0L)
 
     suspend fun clear() = withContext(Dispatchers.IO) { dir.listFiles()?.forEach { it.delete() } }
 

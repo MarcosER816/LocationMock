@@ -3,8 +3,11 @@ package com.mockroute.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Snackbar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,9 +17,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mockroute.app.setup.SetupIntents
+import kotlinx.coroutines.delay
 
 private enum class Screen { Onboarding, Map, Wizard, Settings, Plan, Timeline }
 
@@ -37,6 +42,11 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
             loaded.wizardCompleted -> Screen.Map
             else -> Screen.Wizard
         }
+    }
+
+    // Something started to play from the trip screen: show it on the map.
+    LaunchedEffect(Unit) {
+        vm.started.collect { if (screen == Screen.Timeline) screen = Screen.Map }
     }
 
     when (screen) {
@@ -66,16 +76,33 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
         Screen.Map -> MapScreen(
             vm,
             onOpenSettings = { screen = Screen.Settings },
-            onOpenPlan = {
-                vm.ensurePlan()
-                screen = Screen.Plan
-            },
+            onOpenPlan = { screen = Screen.Plan },
             onOpenTimeline = { screen = Screen.Timeline },
         )
         null -> Unit
     }
+    // The map shows messages above its own panels; every other screen shows them at the bottom.
+    if (screen != Screen.Map) {
+        Box(Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) { MessageBar(vm) }
+    }
 
     CommonDialogs(vm)
+}
+
+/** The app's short messages: they go away by themselves (long ones stay longer) or with OK. */
+@Composable
+internal fun MessageBar(vm: MainViewModel) {
+    val message by vm.message.collectAsStateWithLifecycle()
+    message?.let { msg ->
+        LaunchedEffect(msg) {
+            delay(3000L + 50L * msg.length)
+            vm.consumeMessage()
+        }
+        Snackbar(
+            modifier = Modifier.padding(12.dp),
+            action = { TextButton(onClick = vm::consumeMessage) { Text("OK") } },
+        ) { Text(msg) }
+    }
 }
 
 @Composable

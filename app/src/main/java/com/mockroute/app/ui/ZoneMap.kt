@@ -38,7 +38,6 @@ import java.util.Locale
 import kotlin.math.pow
 
 private const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
-private val ZonePurple = Color(0xFF7B1FA2)
 
 /**
  * Drag any of [handles] (id → position, drawn as map layers). Same technique as [endpointDrag]: a touch-down within
@@ -91,19 +90,20 @@ fun ZoneLayers(
     status: ZoneStatus,
     roads: com.mockroute.core.streets.RoadGraph? = null,
     labels: Pair<String, String> = "A" to "B",
+    ink: MapInk,
 ) {
     val def = state.def
-    // Stage 7: grey overlay of the usable roads (street zones).
+    // Stage 7: the streets that can be used (street zones).
     val roadsJson = remember(roads, def.kind) {
         if (roads == null || def.kind != com.mockroute.core.zone.ZoneKind.Streets) EMPTY else roadsJson(roads, state)
     }
     val roadSource = rememberGeoJsonSource(GeoJsonData.JsonString(roadsJson))
-    LineLayer(id = "zone-roads", source = roadSource, color = const(Color(0xFF616161)), width = const(4.dp), opacity = const(0.55f), cap = const(LineCap.Round), join = const(LineJoin.Round))
+    LineLayer(id = "zone-roads", source = roadSource, color = const(ink.streets), width = const(3.dp), opacity = const(0.75f), cap = const(LineCap.Round), join = const(LineJoin.Round))
     // Outline / fill.
     val shapeJson = remember(def.vertices, def.closed) { shapeJson(def.vertices, def.closed) }
     val shape = rememberGeoJsonSource(GeoJsonData.JsonString(shapeJson))
-    FillLayer(id = "zone-fill", source = shape, color = const(ZonePurple), opacity = const(0.08f), visible = def.closed)
-    LineLayer(id = "zone-outline", source = shape, color = const(ZonePurple), width = const(3.dp), cap = const(LineCap.Round), join = const(LineJoin.Round))
+    FillLayer(id = "zone-fill", source = shape, color = const(ink.area), opacity = const(0.08f), visible = def.closed)
+    LineLayer(id = "zone-outline", source = shape, color = const(ink.area), width = const(3.dp), cap = const(LineCap.Round), join = const(LineJoin.Round))
 
     // Heat overlay of the mixture (40×40 cells clipped to the polygon).
     val heatJson = remember(def) { heatJson(state) }
@@ -130,7 +130,7 @@ fun ZoneLayers(
 
     // Vertices.
     val vertSource = rememberGeoJsonSource(GeoJsonData.JsonString(pointsJson(def.vertices, def.vertices.map { "" })))
-    CircleLayer(id = "zone-vertices", source = vertSource, color = const(Color.White), radius = const(6.dp), strokeColor = const(ZonePurple), strokeWidth = const(3.dp))
+    CircleLayer(id = "zone-vertices", source = vertSource, color = const(Color.White), radius = const(6.dp), strokeColor = const(ink.area), strokeWidth = const(3.dp))
 
     // Hotspot centres (numbered); the selected one bigger.
     val comps = remember(def) { state.components() }
@@ -138,15 +138,15 @@ fun ZoneLayers(
     val selJson = remember(comps, state.selected) { pointsJson(listOfNotNull(comps.getOrNull(state.selected)?.mean), listOf("")) }
     val means = rememberGeoJsonSource(GeoJsonData.JsonString(if (def.closed && state.tool == ZoneTool.Hotspots) meansJson else EMPTY))
     val sel = rememberGeoJsonSource(GeoJsonData.JsonString(if (def.closed && state.tool == ZoneTool.Hotspots) selJson else EMPTY))
-    CircleLayer(id = "zone-mean-selected", source = sel, color = const(Color(0x33FFFFFF)), radius = const(17.dp), strokeColor = const(ZonePurple), strokeWidth = const(2.dp))
-    CircleLayer(id = "zone-means", source = means, color = const(ZonePurple), radius = const(11.dp), strokeColor = const(Color.White), strokeWidth = const(2.dp))
+    CircleLayer(id = "zone-mean-selected", source = sel, color = const(Color(0x33FFFFFF)), radius = const(17.dp), strokeColor = const(ink.area), strokeWidth = const(2.dp))
+    CircleLayer(id = "zone-means", source = means, color = const(ink.area), radius = const(11.dp), strokeColor = const(Color.White), strokeWidth = const(2.dp))
     SymbolLayer(
         id = "zone-means-label",
         source = means,
         textField = format(span(feature["label"].asString())),
         textFont = const(listOf("Noto Sans Bold")),
         textSize = const(0.9.em),
-        textColor = const(Color.White),
+        textColor = const(ink.onArea),
         textAllowOverlap = const(true),
         textIgnorePlacement = const(true),
     )

@@ -42,7 +42,7 @@ data class AppSettings(
     val lastRealLocation: RealFix? = null,
     /** "ors" | "graphhopper" | "straight". */
     val routingProvider: String = "ors",
-    /** Keys pasted in Settings; empty → BuildConfig (GitHub secrets). */
+    /** API keys pasted in Settings, stored only on this phone (empty = none). */
     val orsApiKey: String = "",
     val graphHopperApiKey: String = "",
     /** Stage 5 traffic keys (device-only). */
@@ -75,7 +75,6 @@ class SettingsRepository(private val context: Context) {
         val routingProvider = stringPreferencesKey("routing_provider")
         val orsKey = stringPreferencesKey("ors_api_key")
         val ghKey = stringPreferencesKey("graphhopper_api_key")
-        val segmentPlan = stringPreferencesKey("segment_plan_v1")
         val zoneDef = stringPreferencesKey("zone_def_v1")
         val zonePlan = stringPreferencesKey("zone_plan_v1")
         val tomTomKey = stringPreferencesKey("tomtom_api_key")
@@ -107,15 +106,6 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setGraphHopperApiKey(key: String) = context.dataStore.edit { it[Keys.ghKey] = key.trim() }
 
-    /** Stage 3: speed/time/acceleration settings of the current ROUTE segment (JSON, kotlinx.serialization). */
-    val segmentPlan: Flow<SegmentPlanSettings?> = context.dataStore.data.map { prefs ->
-        prefs[Keys.segmentPlan]?.let { runCatching { planJson.decodeFromString(SegmentPlanSettings.serializer(), it) }.getOrNull() }
-    }
-
-    suspend fun setSegmentPlan(plan: SegmentPlanSettings) = context.dataStore.edit {
-        it[Keys.segmentPlan] = planJson.encodeToString(SegmentPlanSettings.serializer(), plan)
-    }
-
     private val planJson = Json { ignoreUnknownKeys = true }
 
     /** Stage 6: the INDOOR zone and its speed/time settings. */
@@ -131,8 +121,9 @@ class SettingsRepository(private val context: Context) {
         runCatching { planJson.decodeFromString(SegmentPlanSettings.serializer(), it) }.getOrNull()
     }
 
-    suspend fun setZonePlan(p: SegmentPlanSettings) = context.dataStore.edit {
-        it[Keys.zonePlan] = planJson.encodeToString(SegmentPlanSettings.serializer(), p)
+    /** Null = the standard speed & time. */
+    suspend fun setZonePlan(p: SegmentPlanSettings?) = context.dataStore.edit {
+        if (p == null) it.remove(Keys.zonePlan) else it[Keys.zonePlan] = planJson.encodeToString(SegmentPlanSettings.serializer(), p)
     }
 
     suspend fun setTomTomApiKey(key: String) = context.dataStore.edit { it[Keys.tomTomKey] = key.trim() }

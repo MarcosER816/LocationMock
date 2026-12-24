@@ -105,7 +105,7 @@ class ZonePlanController(
             if (!poly.contains(f.toLocal(p), 0.5)) return ZoneStatus.NotReady("The $name point is outside the zone: reshape the zone to include it, or move the point inside.")
         }
         val graph = roads.graphFor(q.d, f, poly) ?: return ZoneStatus.NotReady("Loading roads…")
-        if (graph.edgeCount == 0) return ZoneStatus.NotReady("No usable ${q.d.profile.label.lowercase()} roads inside the shape")
+        if (graph.edgeCount == 0) return ZoneStatus.NotReady(com.mockroute.core.streets.RoadGraph.noRoadsMessage(q.d.profile))
         _status.value = ZoneStatus.Generating
         return withContext(Dispatchers.Default) {
             val la = f.toLocal(a)

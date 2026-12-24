@@ -25,6 +25,7 @@ import com.mockroute.core.traffic.TrafficMode
 import com.mockroute.core.traffic.TrafficPlanner
 import com.mockroute.core.zone.LocalFrame
 import com.mockroute.core.zone.Polygon2
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -66,10 +67,14 @@ class TimelineController(
     val saved: StateFlow<List<TimelineStore.Entry>> = _saved.asStateFlow()
     private var planJob: Job? = null
 
+    /** Completes once the last trip has been read from disk. */
+    val loaded = CompletableDeferred<Unit>()
+
     init {
         scope.launch {
             store.loadCurrent()?.let { _timeline.value = it }
             if (_timeline.value.anchor == LatLon(0.0, 0.0)) realLocation()?.let { _timeline.value = _timeline.value.setAnchor(it, true) }
+            loaded.complete(Unit)
             refreshSaved()
             _timeline.drop(1).debounce(500).collect { store.saveCurrent(it) }
         }
@@ -134,19 +139,26 @@ class TimelineController(
     fun fixSnap(issue: Issue) = edit { if (it.canSnap(issue)) it.snapToEdge(issue) else it }
     fun fixConnector(issue: Issue) = edit { if (it.canInsertConnector(issue)) it.insertConnector(issue, newId()) else it }
 
-    /** First A = the real location (captured now, before any mocking). */
-    fun anchorToRealLocation() {
-        realLocation()?.let { p -> edit { if (it.isFixed(0)) it else it.setAnchor(p, isRealLocation = true) } }
+    /** First A = the real location (captured before any mocking). Returns why it can't be, or null when done. */
+    fun anchorToRealLocation(): String? {
+        if (_timeline.value.isFixed(0)) return "A is fixed: the first step is a pause at that point. Delete the steps to change it."
+        val p = realLocation() ?: return "Real location unknown — tap the location button on the map first"
+        edit { it.setAnchor(p, isRealLocation = true) }
+        return null
     }
 
-    fun newTimeline() {
-        _timeline.value = Timeline(anchor = realLocation() ?: _timeline.value.anchor)
-        _plan.value = TimelinePlanState.Idle
-    }
+    fun newTimeline() = load(Timeline(name = "Trip", anchor = realLocation() ?: _timeline.value.anchor))
 
     fun load(t: Timeline) {
+        planJob?.cancel() // the plan being prepared belongs to the previous trip
         _timeline.value = t
         _plan.value = TimelinePlanState.Idle
+    }
+
+    /** True if the current trip has steps that aren't in its saved file (so replacing it would lose them). */
+    suspend fun hasUnsavedChanges(): Boolean {
+        val t = _timeline.value
+        return t.size > 0 && runCatching { store.load(store.fileName(t.name)) }.getOrNull() != t
     }
 
     // ---- planning ---------------------------------------------------------------------------------
@@ -188,15 +200,14 @@ class TimelineController(
         }
 
         override suspend fun traffic(seg: Segment.Route, geometry: RouteGeometry, departEpochS: Long): com.mockroute.core.traffic.TrafficAnalysis? {
-            if (seg.profile == RoutingProfile.Walk) return null
+            if (seg.profile == RoutingProfile.Walk || geometry.lengthM < 200) return null
             val key = settings()?.tomTomApiKey.orEmpty()
             if (key.isBlank()) return null
             val zone = ZoneId.systemDefault()
             val provider = TomTomTrafficProvider(key, zone) { repo.countTrafficRequest(LocalDate.now(zone).toString()) }
             val mode = if (seg.profile == RoutingProfile.Bus) TrafficMode.Bus else TrafficMode.Car
-            return runCatching {
-                TrafficPlanner.analyze(geometry, departEpochS, mode, provider, trafficCache, System.currentTimeMillis() / 1000, zone)
-            }.getOrNull()
+            // Problems are thrown: the planner continues without traffic and shows why on the step.
+            return TrafficPlanner.analyze(geometry, departEpochS, mode, provider, trafficCache, System.currentTimeMillis() / 1000, zone)
         }
     }
 
@@ -208,14 +219,10 @@ class TimelineController(
     // ---- save / load ------------------------------------------------------------------------------
 
     suspend fun saveAs(name: String): String {
-        edit { it.copy(name = name) }
+        edit { it.copy(name = name.trim().ifEmpty { "Trip" }) }
         val n = store.save(_timeline.value)
         refreshSaved()
         return n
-    }
-
-    suspend fun loadSaved(name: String) {
-        load(store.load(name))
     }
 
     suspend fun deleteSaved(name: String) {

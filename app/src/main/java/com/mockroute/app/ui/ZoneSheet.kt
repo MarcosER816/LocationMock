@@ -129,9 +129,12 @@ fun ZoneSheet(
 
             if (def.closed) {
                 Text("How you move around", style = MaterialTheme.typography.titleSmall)
-                Text(String.format(Locale.US, "Pause at a stop: %.0f %% chance, mean %.0f s", def.dwellProbability * 100, def.dwellMeanS), style = MaterialTheme.typography.bodySmall)
-                Slider(value = def.dwellProbability.toFloat(), onValueChange = { z.setDwellProbability(it.toDouble()) }, valueRange = 0f..1f)
-                Slider(value = def.dwellMeanS.toFloat(), onValueChange = { z.setDwellMean(it.roundToInt().toDouble()) }, valueRange = 5f..180f)
+                // Cars and buses don't make stops of their own in a streets area.
+                if (!streets || def.profile == RoutingProfile.Walk) {
+                    Text(String.format(Locale.US, "Pause at a stop: %.0f %% chance, mean %.0f s", def.dwellProbability * 100, def.dwellMeanS), style = MaterialTheme.typography.bodySmall)
+                    Slider(value = def.dwellProbability.toFloat(), onValueChange = { z.setDwellProbability(it.toDouble()) }, valueRange = 0f..1f)
+                    Slider(value = def.dwellMeanS.toFloat(), onValueChange = { z.setDwellMean(it.roundToInt().toDouble()) }, valueRange = 5f..180f)
+                }
                 if (!streets) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Natural sway", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -201,28 +204,28 @@ private fun RoadsRow(vm: MainViewModel, def: com.mockroute.core.zone.ZoneDefinit
     val settings by vm.settings.collectAsStateWithLifecycle()
     val zoneStatus by vm.zonePlanner.status.collectAsStateWithLifecycle()
     // Re-read the built graph whenever a new zone plan was computed (that's when graphs get (re)built).
-    val graph = remember(zoneStatus, status) { vm.roads.lastGraph() }
+    val graph = remember(zoneStatus, status, def.vertices.firstOrNull()) { vm.roads.lastGraph(def) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
             Text(
                 when (val s = status) {
-                    RoadsStatus.None -> "Roads not loaded"
-                    RoadsStatus.Loading -> "Loading roads from OpenStreetMap (1 query)…"
+                    RoadsStatus.None -> "Streets not loaded"
+                    RoadsStatus.Loading -> "Loading the streets from OpenStreetMap…"
                     is RoadsStatus.Error -> s.message
                     is RoadsStatus.Ready -> {
                         val age = (System.currentTimeMillis() - s.savedAtMs) / 86_400_000
-                        val g = graph?.let { " · ${it.edgeCount / 2}+ road segments for ${def.profile.label.lowercase()}" } ?: ""
-                        (if (s.fromCache) "Roads cached ${if (age == 0L) "today" else "$age d ago"}" else "Roads loaded now") + g
+                        val g = graph?.let { " · ${it.edgeCount / 2}+ stretches for ${def.profile.label.lowercase()}" } ?: ""
+                        (if (s.fromCache) "Streets saved ${if (age == 0L) "today" else "$age days ago"}" else "Streets loaded now") + g
                     }
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (status is RoadsStatus.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (vm.roads.coverageStale(def)) {
-                Text("The shape grew beyond the loaded roads: tap Refresh roads.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text("The shape grew beyond the loaded streets: tap Update streets.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             Text(
-                "Overpass today: ${vm.overpassRequestsToday(settings)} / ${com.mockroute.app.net.OverpassClient.DAILY_LIMIT}",
+                "Street downloads today: ${vm.overpassRequestsToday(settings)} / ${com.mockroute.app.net.OverpassClient.DAILY_LIMIT}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline,
             )

@@ -17,7 +17,10 @@ sealed interface SimError {
 data class SimulationState(
     val status: SimStatus = SimStatus.Idle,
     val spec: TrajectorySpec? = null,
+    /** What the phone reports (with GPS noise). */
     val current: KinematicState? = null,
+    /** The simulated position itself, without noise. */
+    val exact: KinematicState? = null,
     val elapsedSeconds: Double = 0.0,
     val finished: Boolean = false,
     val error: SimError? = null,

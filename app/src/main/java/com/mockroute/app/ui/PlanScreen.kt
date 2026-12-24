@@ -42,22 +42,14 @@ import com.mockroute.core.plan.Feasibility
 import com.mockroute.core.plan.GammaSetting
 import com.mockroute.core.plan.SegmentPlanSettings
 import java.util.Locale
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private const val KMH = 3.6
 
 private fun fmtKmh(mps: Double) = UiUnits.speed(mps)
 
-/**
- * Durations for the UI: "25 min", "1 h 05 min". (A bare "6:00" was read as 6 minutes on the phone, so the units
- * are always spelled out.)
- */
-internal fun fmtHmm(seconds: Double): String {
-    if (!seconds.isFinite()) return "∞"
-    val m = ceil(seconds / 60.0 - 1e-9).toLong().coerceAtLeast(0)
-    return if (m >= 60) String.format(Locale.US, "%d h %02d min", m / 60, m % 60) else "$m min"
-}
+/** Durations for the UI, always spelled out: "2 min 30 s", "25 min", "1 h 05 min". */
+internal fun fmtHmm(seconds: Double): String = if (seconds.isFinite()) com.mockroute.core.Units.formatDuration(seconds) else "∞"
 
 /** Time slider scales: fine control up to 1 hour by default, 6 hours (the cap) for long trips. */
 private val TIME_SCALES = listOf("1 h" to 3600.0, "6 h" to CoupledSliders.T_CAP)
@@ -68,7 +60,10 @@ fun PlanScreen(vm: MainViewModel, onBack: () -> Unit, indoor: Boolean = false) {
     val zonePlan by vm.zonePlanSettings.collectAsStateWithLifecycle()
     val editor by vm.editor.state.collectAsStateWithLifecycle()
     val zoneState by vm.zone.state.collectAsStateWithLifecycle()
-    val p = (if (indoor) zonePlan else routePlan) ?: return
+    val p = if (indoor) zonePlan else routePlan
+    val custom by (if (indoor) vm.zoneCustomPlan else vm.customPlan).collectAsStateWithLifecycle()
+    val streets = zoneState.def.kind == com.mockroute.core.zone.ZoneKind.Streets
+    val profile = if (!indoor) editor.profile else if (streets) zoneState.def.profile else com.mockroute.core.route.RoutingProfile.Walk
     // Feasibility distance: the route length, or for a zone the shortest inside path A→B.
     val d = if (indoor) remember(zoneState.def) { vm.zoneShortestPath() } ?: 0.0 else editor.result?.geometry?.lengthM ?: 0.0
     val update: ((SegmentPlanSettings) -> SegmentPlanSettings) -> Unit = if (indoor) vm::updateZonePlan else vm::updatePlan
@@ -84,8 +79,8 @@ fun PlanScreen(vm: MainViewModel, onBack: () -> Unit, indoor: Boolean = false) {
                 Column(Modifier.weight(1f)) {
                     Text("Speed & time", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        if (indoor) "Indoor zone · shortest way A→B ${formatDistance(d)} (wandering makes it longer)"
-                        else "Segment: ${formatDistance(d)} · ${editor.profile.label}",
+                        if (indoor) "${I18n.tr(if (streets) "Streets" else "Building")} · shortest way A→B ${formatDistance(d)} (wandering makes it longer)"
+                        else "${I18n.tr("Route")}: ${formatDistance(d)} · ${I18n.tr(profile.label)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -93,13 +88,17 @@ fun PlanScreen(vm: MainViewModel, onBack: () -> Unit, indoor: Boolean = false) {
                 OutlinedButton(onClick = onBack) { Text("Done") }
             }
 
-            if (p.autoFromTraffic) {
-                Text(
-                    "Auto, from traffic (TomTom historic). Edit anything; your edits stay until the next traffic fetch.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
+            Text(
+                when {
+                    custom != null && indoor -> "Your own values."
+                    custom != null -> "Your own values for this route. A different route starts with automatic values again."
+                    p.autoFromTraffic -> "Automatic, from traffic (TomTom historic). Change anything you like."
+                    indoor -> "Standard values. Change anything you like."
+                    else -> "Automatic, from this route's usual time. Change anything you like."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
             FeasibilityBanner(d, p, feasibility, onApply = { c -> update { it.applyCoupled(c) } })
 
             GammaCard(
@@ -123,11 +122,11 @@ fun PlanScreen(vm: MainViewModel, onBack: () -> Unit, indoor: Boolean = false) {
                 format = ::fmtHmm,
                 onChange = { s -> update { it.copy(time = s) } },
             )
-            AccelerationCard(p, if (indoor) com.mockroute.core.route.RoutingProfile.Walk else editor.profile, onChange = { a, preset ->
+            AccelerationCard(p, profile, onChange = { a, preset ->
                 update { it.copy(aMaxMps2 = a, accelPreset = preset) }
             })
-            TextButton(onClick = if (indoor) vm::resetZonePlan else vm::resetPlan) {
-                Text(if (indoor) "Reset to indoor defaults" else "Reset to ${editor.profile.label} defaults")
+            TextButton(onClick = if (indoor) vm::resetZonePlan else vm::resetPlan, enabled = custom != null) {
+                Text(if (indoor) "Reset to standard values" else "Reset to automatic")
             }
         }
     }
@@ -188,7 +187,7 @@ private fun CoupledPanel(d: Double, p: SegmentPlanSettings, onApply: (CoupledSli
     }
     if (c.tooLongForCaps) {
         Text(
-            "Route too long for the caps: even 100 km/h for 6:00 isn't enough. Shorten the segment.",
+            "Too long: even 100 km/h for 6 h isn't enough. Make the route shorter.",
             color = Color(0xFFC5221F),
         )
         return

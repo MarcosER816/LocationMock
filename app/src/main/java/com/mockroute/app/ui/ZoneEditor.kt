@@ -200,7 +200,7 @@ class ZoneEditor(initial: ZoneDefinition = ZoneDefinition()) {
             // Keep the fixed points (and the fixed first corner).
             val d = it.def
             ZoneEditorState(ZoneDefinition(vertices = if (firstCornerLocked(d)) d.vertices.take(1) else emptyList(), entry = d.entry, exit = d.exit, kind = d.kind, profile = d.profile))
-        } else ZoneEditorState()
+        } else ZoneEditorState(ZoneDefinition(kind = it.def.kind, profile = it.def.profile))
     }
 
     /** Drag of a handle: "v<i>" vertex, "entry", "exit", "c<i>" hotspot mean. */

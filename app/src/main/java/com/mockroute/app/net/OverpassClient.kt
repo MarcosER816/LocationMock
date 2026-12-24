@@ -34,13 +34,20 @@ class OverpassClient(context: Context) {
             meta.delete()
             return@withContext null
         }
-        body.readText() to savedAt
+        val text = body.readText()
+        // Versions before 1.0.2 could keep an answer in which the server gave up half-way.
+        if (Overpass.problem(text) != null) {
+            body.delete()
+            meta.delete()
+            return@withContext null
+        }
+        text to savedAt
     }
 
     /** Network fetch (no cache read); stores the result in the cache. */
     suspend fun fetch(query: String, requestsToday: Int, onRequest: suspend () -> Unit): String {
         if (requestsToday >= DAILY_LIMIT) {
-            throw OverpassException("Overpass limit reached ($DAILY_LIMIT queries today). Cached roads still work; try tomorrow.")
+            throw OverpassException("Street download limit reached ($DAILY_LIMIT today). Saved streets still work; try tomorrow.")
         }
         var lastError: OverpassException? = null
         for (endpoint in Overpass.ENDPOINTS) {
@@ -50,11 +57,16 @@ class OverpassClient(context: Context) {
                 try {
                     val (code, body) = post(endpoint, query)
                     when {
+                        // The server gave up half-way (its answer still says 200): never keep that as "the streets".
+                        code in 200..299 && body != null && Overpass.problem(body) != null -> {
+                            lastError = OverpassException("The street server couldn't finish. Try a smaller area, or tap Update streets later.")
+                            break // try the next endpoint
+                        }
                         code in 200..299 && body != null -> {
                             store(query, body)
                             return body
                         }
-                        code == 429 || code == 504 -> lastError = OverpassException("Overpass is busy (HTTP $code). Wait a minute and tap Refresh roads.")
+                        code == 429 || code == 504 -> lastError = OverpassException("Overpass is busy (HTTP $code). Wait a minute and tap Update streets.")
                         code == 400 -> throw OverpassException("Overpass rejected the query (HTTP 400). Try a simpler shape.")
                         else -> {
                             lastError = OverpassException("Overpass error HTTP $code.")
@@ -63,7 +75,7 @@ class OverpassClient(context: Context) {
                     }
                 } catch (e: IOException) {
                     Log.w(TAG, "Overpass $endpoint failed", e)
-                    lastError = OverpassException("Can't reach Overpass (offline?).", e)
+                    lastError = OverpassException("Can't download the streets (offline?).", e)
                     break // next endpoint
                 }
             }

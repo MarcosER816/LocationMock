@@ -59,10 +59,13 @@ private enum class ToolbarItem(val label: String, val color: Color) {
 fun ModeToolbar(
     mode: EditMode,
     snap: Boolean,
+    /** A trip's route step is open: only Route / Trace / Draw. */
+    editingStep: Boolean,
     onMode: (EditMode) -> Unit,
-    onStreets: () -> Unit,
-    onFreeDraw: () -> Unit,
+    /** Trace (true: follow the streets) or draw freely (false). */
+    onTrace: (Boolean) -> Unit,
 ) {
+    val items = if (editingStep) listOf(ToolbarItem.P2P, ToolbarItem.Streets, ToolbarItem.Free) else ToolbarItem.entries
     val selected = when (mode) {
         EditMode.Explore -> ToolbarItem.Explore
         EditMode.PointToPoint -> ToolbarItem.P2P
@@ -71,19 +74,19 @@ fun ModeToolbar(
     }
     Surface(shape = MaterialTheme.shapes.extraLarge, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
         SingleChoiceSegmentedButtonRow(Modifier.padding(4.dp).fillMaxWidth()) {
-            ToolbarItem.entries.forEachIndexed { i, item ->
+            items.forEachIndexed { i, item ->
                 SegmentedButton(
                     selected = item == selected,
                     onClick = {
                         when (item) {
                             ToolbarItem.Explore -> onMode(EditMode.Explore)
                             ToolbarItem.P2P -> onMode(EditMode.PointToPoint)
-                            ToolbarItem.Streets -> onStreets()
-                            ToolbarItem.Free -> onFreeDraw()
+                            ToolbarItem.Streets -> onTrace(true)
+                            ToolbarItem.Free -> onTrace(false)
                             ToolbarItem.Indoor -> onMode(EditMode.Indoor)
                         }
                     },
-                    shape = SegmentedButtonDefaults.itemShape(i, ToolbarItem.entries.size, baseShape = com.mockroute.app.ui.theme.AppShapes.Button),
+                    shape = SegmentedButtonDefaults.itemShape(i, items.size, baseShape = com.mockroute.app.ui.theme.AppShapes.Button),
                     colors = SegmentedButtonDefaults.colors(
                         activeContainerColor = item.color,
                         activeContentColor = Color(0xFF0D1117),
@@ -139,7 +142,7 @@ fun SegmentSheet(
                     )
                     if (result != null) {
                         val provider = providerLabel(result.providerId)
-                        val eta = result.durationS?.let { " · ${formatDuration(it)} (provider)" } ?: ""
+                        val eta = result.durationS?.let { " · ${com.mockroute.core.Units.formatDuration(it)} (provider)" } ?: ""
                         Text(
                             "$provider · ${state.profile.label}$eta",
                             style = MaterialTheme.typography.bodySmall,
@@ -175,7 +178,11 @@ fun SegmentSheet(
                     if (state.b != null && !state.lockB) TextButton(onClick = onClear) { Text("Clear B") }
                     if (state.lockA || state.lockB) {
                         Text(
-                            "Start${if (state.lockB) " and end are" else " is"} fixed by the neighbouring steps",
+                            when {
+                                state.lockA && state.lockB -> "Start and end are fixed by the neighbouring steps"
+                                state.lockA -> "The start is fixed by the neighbouring step"
+                                else -> "The end is fixed by the neighbouring step"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.outline,
                         )
@@ -208,7 +215,7 @@ fun SegmentSheet(
                     Text(
                         when {
                             plan == null || feas == null -> "Speed & time not set"
-                            feas.feasible -> "✓ ${fmtSpeedRange(plan)} · ${fmtHmm(plan.tMin)}–${fmtHmm(plan.tMax)}"
+                            feas.feasible -> "✓ ${fmtSpeedRange(plan)} · ${fmtHmm(plan.tMin)} – ${fmtHmm(plan.tMax)}"
                             else -> "✗ Not feasible — tap to fix"
                         },
                         Modifier.weight(1f),
@@ -255,7 +262,7 @@ fun SegmentSheet(
 }
 
 private fun fmtSpeedRange(p: com.mockroute.core.plan.SegmentPlanSettings) =
-    String.format(Locale.US, "%.0f–%.0f km/h", p.vMin * 3.6, p.vMax * 3.6)
+    "${UiUnits.speed(p.vMin)} – ${UiUnits.speed(p.vMax)}"
 
 private fun hint(s: RouteEditorState): String = when (s.mode) {
     EditMode.PointToPoint -> when {

@@ -49,14 +49,14 @@ sealed interface TrajectorySpec {
     /** Stage 6: an INDOOR zone wander plan (handed over in-process like [Plan]). */
     data class Zone(val zone: com.mockroute.core.zone.ZonePlan, override val altitudeM: Double = 0.0) : TrajectorySpec {
         override fun build(): Trajectory = com.mockroute.core.trajectory.WithAltitude(zone, altitudeM)
-        override val label: String get() = "Wandering indoors"
+        override val label: String get() = "Wandering"
     }
 
     /** Stage 8: a whole timeline on one global clock; playback may start at segment k ([startOffsetS]). */
     data class Timeline(
         val trajectory: com.mockroute.core.timeline.TimelineTrajectory,
         val startOffsetS: Double = 0.0,
-        val name: String = "Timeline",
+        val name: String = "Trip",
     ) : TrajectorySpec {
         override val altitudeM: Double get() = 0.0
         override fun build(): Trajectory = trajectory

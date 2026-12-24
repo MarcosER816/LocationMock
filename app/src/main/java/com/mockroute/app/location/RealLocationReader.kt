@@ -8,6 +8,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -34,8 +35,11 @@ class RealLocationReader(private val context: Context) {
     /** Returns null if a simulation runs, permission is missing, or no fix arrives within [timeoutMs]. */
     suspend fun capture(timeoutMs: Long = 10_000): RealFix? {
         if (SimulationRepository.state.value.isActive || !hasPermission()) return null
-        val loc = withTimeoutOrNull(timeoutMs) { fromFused() ?: fromLocationManager() }
-        return loc?.takeUnless { it.isMockCompat() }?.toFix()
+        // Google's provider first, leaving time for Android's own if it doesn't answer.
+        val loc = withTimeoutOrNull(timeoutMs * 2 / 3) { fromFused() }?.takeUnless { it.isMockCompat() }
+            ?: withTimeoutOrNull(timeoutMs / 3) { currentFromLocationManager() }?.takeUnless { it.isMockCompat() }
+            ?: lastKnown()?.takeUnless { it.isMockCompat() }
+        return loc?.toFix()
     }
 
     @SuppressLint("MissingPermission")
@@ -53,23 +57,31 @@ class RealLocationReader(private val context: Context) {
         }.getOrNull()
     }
 
+    private fun enabledProvider(lm: LocationManager): String? = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        .firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+
     @SuppressLint("MissingPermission")
-    private suspend fun fromLocationManager(): Location? {
+    private suspend fun currentFromLocationManager(): Location? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val lm = context.getSystemService(LocationManager::class.java) ?: return null
-        val provider = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) } ?: return null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val current = suspendCancellableCoroutine { cont ->
-                val signal = CancellationSignal()
-                cont.invokeOnCancellation { signal.cancel() }
-                val executor = Executor { it.run() }
-                runCatching {
-                    lm.getCurrentLocation(provider, signal, executor) { cont.resume(it) }
-                }.onFailure { if (cont.isActive) cont.resume(null) }
-            }
-            if (current != null) return current
+        val provider = enabledProvider(lm) ?: return null
+        return suspendCancellableCoroutine { cont ->
+            val signal = CancellationSignal()
+            cont.invokeOnCancellation { signal.cancel() }
+            val executor = Executor { it.run() }
+            runCatching {
+                lm.getCurrentLocation(provider, signal, executor) { if (cont.isActive) cont.resume(it) }
+            }.onFailure { if (cont.isActive) cont.resume(null) }
         }
+    }
+
+    /** The phone's last fix, if it's recent enough to still be where the phone is. */
+    @SuppressLint("MissingPermission")
+    private fun lastKnown(): Location? {
+        val lm = context.getSystemService(LocationManager::class.java) ?: return null
+        val provider = enabledProvider(lm) ?: return null
         return runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+            ?.takeIf { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < MAX_AGE_NS }
     }
 
     private fun Location.isMockCompat(): Boolean =
@@ -82,4 +94,8 @@ class RealLocationReader(private val context: Context) {
         altitudeM = if (hasAltitude()) altitude else 0.0,
         timeMillis = time,
     )
+
+    private companion object {
+        const val MAX_AGE_NS = 10L * 60 * 1_000_000_000
+    }
 }

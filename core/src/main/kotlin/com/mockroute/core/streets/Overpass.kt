@@ -50,6 +50,12 @@ object Overpass {
 
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
+    private val REMARK = Regex("\"remark\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+
+    /** The server's error in an HTTP 200 answer (it comes after the elements), or null: a cheap check before caching. */
+    fun problem(body: String): String? =
+        REMARK.findAll(body.takeLast(2000)).lastOrNull()?.groupValues?.get(1)?.takeIf { it.contains("error", ignoreCase = true) }
+
     /**
      * Parses `out geom;` JSON; ways whose node and geometry arrays don't line up are skipped. Overpass reports a
      * timeout as HTTP 200 with few or no elements and a "remark": that throws [ServerProblem] (never "no roads").

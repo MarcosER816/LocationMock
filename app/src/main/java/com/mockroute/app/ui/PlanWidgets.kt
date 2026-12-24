@@ -85,7 +85,7 @@ fun SpeedOverTimeChart(plan: SpeedPlan, scale: SpeedColorScale, modifier: Modifi
             },
         )
         Row(Modifier.fillMaxWidth()) {
-            Text("0:00", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+            Text("0 min", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
             Text("max ${kmh(plan.maxSpeedMps)} km/h", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
             Text(fmtHmm(plan.totalTimeS), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End)
         }

@@ -21,10 +21,14 @@ class TimelineStore(context: Context) {
     }
 
     suspend fun save(t: Timeline): String = withContext(Dispatchers.IO) {
-        val safe = t.name.replace(Regex("[^A-Za-z0-9 _.-]"), "_").trim().ifEmpty { "Timeline" }.take(60)
-        File(dir, "$safe.json").writeText(TimelineCodec.encode(t))
-        safe
+        fileName(t.name).also { File(dir, "$it.json").writeText(TimelineCodec.encode(t)) }
     }
+
+    /** The name a trip is saved under: its own, accents included; only what a file name can't hold is replaced. */
+    fun fileName(name: String): String =
+        name.replace(Regex("""[\\/:*?"<>|\x00-\x1F\x7F]"""), "_").trim().trimStart('.').take(60).trim().ifEmpty { "Trip" }
+
+    suspend fun exists(name: String): Boolean = withContext(Dispatchers.IO) { File(dir, "${fileName(name)}.json").exists() }
 
     suspend fun load(name: String): Timeline = withContext(Dispatchers.IO) { TimelineCodec.decode(File(dir, "$name.json").readText()) }
 
@@ -38,7 +42,7 @@ class TimelineStore(context: Context) {
 
     /** A file in the share cache for exporting (shared through the FileProvider). */
     fun exportFile(name: String, ext: String, content: String): File {
-        val out = File(File(dir.parentFile, "exports").apply { mkdirs() }, "${name.replace(Regex("[^A-Za-z0-9_.-]"), "_")}.$ext")
+        val out = File(File(dir.parentFile, "exports").apply { mkdirs() }, "${fileName(name)}.$ext")
         out.writeText(content)
         return out
     }

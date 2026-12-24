@@ -24,12 +24,10 @@ import org.maplibre.compose.layers.SymbolLayer
 import org.maplibre.compose.sources.GeoJsonData
 import org.maplibre.compose.sources.rememberGeoJsonSource
 
-private val SEGMENT_COLORS = listOf("#1565C0", "#2E7D32", "#EF6C00", "#6A1B9A", "#00838F", "#AD1457", "#5D4037")
-
 /** All segments of the timeline (planned paths, or straight dashes when unplanned) + numbered shared points. */
 @Composable
-fun TimelineLayers(t: Timeline, plan: TimelinePlan?) {
-    val pathsJson = remember(t, plan) {
+fun TimelineLayers(t: Timeline, plan: TimelinePlan?, ink: MapInk) {
+    val pathsJson = remember(t, plan, ink) {
         val feats = t.segments.mapIndexed { i, seg ->
             val planned = plan?.segments?.getOrNull(i)?.takeIf { it.segment == seg }?.path
             val pts: List<LatLon> = when {
@@ -39,11 +37,11 @@ fun TimelineLayers(t: Timeline, plan: TimelinePlan?) {
                 else -> listOf(seg.start, seg.end)
             }
             val coords = pts.joinToString(",") { "[${it.lon},${it.lat}]" }
-            """{"type":"Feature","properties":{"color":"${SEGMENT_COLORS[i % SEGMENT_COLORS.size]}"},"geometry":{"type":"LineString","coordinates":[$coords]}}"""
+            """{"type":"Feature","properties":{"color":"${ink.steps[i % ink.steps.size]}"},"geometry":{"type":"LineString","coordinates":[$coords]}}"""
         }
         """{"type":"FeatureCollection","features":[${feats.joinToString(",")}]}"""
     }
-    val zonesJson = remember(t) {
+    val zonesJson = remember(t, ink) {
         val feats = t.segments.mapIndexedNotNull { i, seg ->
             val v = when (seg) {
                 is Segment.IndoorZone -> seg.zone.vertices
@@ -51,7 +49,7 @@ fun TimelineLayers(t: Timeline, plan: TimelinePlan?) {
                 else -> emptyList()
             }
             if (v.size < 3) null
-            else """{"type":"Feature","properties":{"color":"${SEGMENT_COLORS[i % SEGMENT_COLORS.size]}"},"geometry":{"type":"Polygon","coordinates":[[${(v + v.first()).joinToString(",") { "[${it.lon},${it.lat}]" }}]]}}"""
+            else """{"type":"Feature","properties":{"color":"${ink.steps[i % ink.steps.size]}"},"geometry":{"type":"Polygon","coordinates":[[${(v + v.first()).joinToString(",") { "[${it.lon},${it.lat}]" }}]]}}"""
         }
         """{"type":"FeatureCollection","features":[${feats.joinToString(",")}]}"""
     }
@@ -84,7 +82,7 @@ fun TimelineLayers(t: Timeline, plan: TimelinePlan?) {
  * zones as a grey heatmap + outline — and all points with their letters, so the user sees what comes before/after.
  */
 @Composable
-fun TimelineContextLayers(t: Timeline, plan: TimelinePlan?, editing: Int) {
+fun TimelineContextLayers(t: Timeline, plan: TimelinePlan?, editing: Int, ink: MapInk) {
     val linesJson = remember(t, plan, editing) {
         val feats = t.segments.mapIndexedNotNull { i, seg ->
             if (i == editing || seg is Segment.IndoorZone || seg is Segment.StreetZone || seg is Segment.Pause) return@mapIndexedNotNull null
@@ -113,12 +111,12 @@ fun TimelineContextLayers(t: Timeline, plan: TimelinePlan?, editing: Int) {
         }
         """{"type":"FeatureCollection","features":[${feats.joinToString(",")}]}"""
     }
-    val heatJson = remember(t, editing) {
+    val heatJson = remember(t, editing, ink) {
         val parts = t.segments.mapIndexedNotNull { i, seg ->
             if (i == editing) return@mapIndexedNotNull null
             when (seg) {
-                is Segment.IndoorZone -> zoneHeatJson(seg.zone, "97,97,97")
-                is Segment.StreetZone -> zoneHeatJson(seg.zone, "97,97,97")
+                is Segment.IndoorZone -> zoneHeatJson(seg.zone, ink.otherStepsRgb)
+                is Segment.StreetZone -> zoneHeatJson(seg.zone, ink.otherStepsRgb)
                 else -> null
             }
         }
@@ -133,15 +131,15 @@ fun TimelineContextLayers(t: Timeline, plan: TimelinePlan?, editing: Int) {
         }
         """{"type":"FeatureCollection","features":[${feats.joinToString(",")}]}"""
     }
-    val grey = Color(0xFF757575)
+    val grey = ink.otherSteps
     val heat = rememberGeoJsonSource(GeoJsonData.JsonString(heatJson))
     FillLayer(id = "ctx-heat", source = heat, color = feature["color"].convertToColor())
     val outlines = rememberGeoJsonSource(GeoJsonData.JsonString(outlinesJson))
-    LineLayer(id = "ctx-outlines", source = outlines, color = const(grey), width = const(2.dp), opacity = const(0.7f))
+    LineLayer(id = "ctx-outlines", source = outlines, color = const(grey), width = const(2.dp), opacity = const(0.85f))
     val lines = rememberGeoJsonSource(GeoJsonData.JsonString(linesJson))
-    LineLayer(id = "ctx-lines", source = lines, color = const(grey), width = const(4.dp), opacity = const(0.7f), cap = const(LineCap.Round), join = const(LineJoin.Round))
+    LineLayer(id = "ctx-lines", source = lines, color = const(grey), width = const(4.dp), opacity = const(0.85f), cap = const(LineCap.Round), join = const(LineJoin.Round))
     val points = rememberGeoJsonSource(GeoJsonData.JsonString(pointsJson))
-    CircleLayer(id = "ctx-points", source = points, color = const(grey), radius = const(11.dp), strokeColor = const(Color.White), strokeWidth = const(2.dp))
+    CircleLayer(id = "ctx-points", source = points, color = const(Color(0xFF616A75)), radius = const(11.dp), strokeColor = const(Color.White), strokeWidth = const(2.dp))
     SymbolLayer(
         id = "ctx-points-label",
         source = points,

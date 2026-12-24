@@ -1,5 +1,7 @@
 package com.mockroute.core.timeline
 
+import com.mockroute.core.plan.SegmentPlanSettings
+import com.mockroute.core.route.RoutingProfile
 import com.mockroute.core.trajectory.Trajectory
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -52,9 +54,23 @@ object TimelineCodec {
             body = MIGRATIONS[version]?.invoke(body) ?: throw TimelineFormatException("No migration from v$version")
             version++
         }
-        return runCatching { json.decodeFromString(TimelineFile.serializer(), body).timeline.normalized() }
+        return runCatching { json.decodeFromString(TimelineFile.serializer(), body).timeline.normalized().withoutAccidentalSettings() }
             .getOrElse { throw TimelineFormatException("Damaged timeline: ${it.message}") }
     }
+
+    /**
+     * Before 1.0.2 a Route step could be saved with speed & time that the user never set: TomTom's values, or the ones
+     * of a 1 km route. Those steps go back to automatic.
+     */
+    private fun Timeline.withoutAccidentalSettings() = copy(
+        segments = segments.map { seg ->
+            val st = (seg as? Segment.Route)?.settings
+            val accidental = st != null && (st.autoFromTraffic || RoutingProfile.entries.any { p ->
+                SegmentPlanSettings.defaults(p, 1000.0).let { it.speed == st.speed && it.time == st.time }
+            })
+            if (accidental) seg.copy(settings = null) else seg
+        },
+    )
 }
 
 /** GPX 1.1 track of a trajectory sampled every [stepS] seconds, with timestamps starting at [startEpochS]. */
