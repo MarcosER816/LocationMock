@@ -13,6 +13,7 @@ import com.mockroute.core.trajectory.Trajectory
 import com.mockroute.core.zone.LocalFrame
 import com.mockroute.core.zone.Polygon2
 import com.mockroute.core.zone.ZonePlanner
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
 import kotlin.random.Random
 
@@ -27,7 +28,10 @@ interface TimelineSources {
     /** Road graph for a street zone (null → that segment can't be planned). */
     suspend fun roadGraph(seg: Segment.StreetZone, frame: LocalFrame, polygon: Polygon2): RoadGraph?
 
-    /** Stage 5: TomTom analysis for a car/bus route departing at [departEpochS] (local median + auto settings), or null. */
+    /**
+     * Stage 5: TomTom analysis for a car/bus route departing at [departEpochS] (local median + auto settings), or
+     * null when traffic isn't used. A failure is thrown; the step is then planned without traffic and says so.
+     */
     suspend fun traffic(seg: Segment.Route, geometry: RouteGeometry, departEpochS: Long): com.mockroute.core.traffic.TrafficAnalysis? = null
 
     /** Time zone for hour-of-day rules (rush hours, crossing waits). */
@@ -49,7 +53,7 @@ class PlannedSegment(
     val path: List<LatLon>,
     val warning: String? = null,
     val error: String? = null,
-    /** Where the speed & time came from: "custom", or the automatic source ("route ETA × daytime at 10:05 + crossings"). */
+    /** Where the speed & time came from: "custom", or the automatic source ("route provider's time"). */
     val settingsSource: String = "custom",
 )
 
@@ -68,8 +72,8 @@ class TimelinePlan(val timeline: Timeline, val startEpochS: Long, val segments: 
 
     fun label(p: PlannedSegment): String = when (p.segment) {
         is Segment.Route -> "Route"
-        is Segment.IndoorZone -> "Indoor zone"
-        is Segment.StreetZone -> "Street zone"
+        is Segment.IndoorZone -> "Building"
+        is Segment.StreetZone -> "Streets"
         is Segment.Pause -> "Pause"
     }
 }
@@ -129,12 +133,15 @@ object TimelinePlanner {
         var clock = 0.0
         for ((i, seg) in t.segments.withIndex()) {
             onProgress(i)
-            val v0 = boundarySpeed(t, i)
+            // Continue at the speed the previous step really ended with (its own top speed may be lower).
+            val v0 = min(boundarySpeed(t, i), out.lastOrNull()?.endSpeedMps ?: Double.POSITIVE_INFINITY)
             val vEnd = boundarySpeed(t, i + 1)
             val seed = seedFor(t, seg)
             val p = try {
                 // The first plan of a route step takes exactly the provider's time; shuffling samples around it.
-                planOne(i, seg, clock, startEpochS, v0, vEnd, seed, sources, firstPlan = seg.seedOffset == 0L && t.seedBase == 1L)
+                planOne(i, seg, clock, startEpochS, v0, vEnd, seed, sources, firstPlan = seg.seedOffset == 0L)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 PlannedSegment(i, seg, null, clock, 0.0, 0.0, v0, vEnd, emptyList(), error = e.message ?: e.javaClass.simpleName)
             }
@@ -169,16 +176,26 @@ object TimelinePlanner {
             g = RouteGeometry.of(pts)
             require(g.lengthM >= 1.0) { "Route ${i + 1}: set its end point" }
             val depart = startEpochS + startOffset.toLong()
-            val traffic = src.traffic(seg, g, depart)
+            var trafficNote: String? = null
+            val traffic = try {
+                src.traffic(seg, g, depart)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                trafficNote = "Planned without traffic: ${e.message ?: e.javaClass.simpleName}"
+                null
+            }
             // Custom settings if the user set them; otherwise data-driven ones for this hour (traffic / ETA / standard).
             val auto = if (seg.settings == null) com.mockroute.core.plan.AutoSettings.forRoute(seg.profile, g.lengthM, routed.durationS, depart, src.zone, traffic) else null
             val st = seg.settings ?: auto!!.settings
             // Walking: real stops at street crossings (always: it's how walking in a city works).
             val stops = if (seg.profile == RoutingProfile.Walk) com.mockroute.core.plan.AutoSettings.crossingStops(g.lengthM, depart, src.zone, Random(seed xor 0x5eed)) else emptyList()
             val plan = SpeedProfileGenerator.generate(
-                SpeedProfileGenerator.Request(g, st, seg.profile, seed, v0 = v0, vEnd = vEnd, lockTime = firstPlan && auto != null, localMedian = traffic?.let { a -> { s: Double -> a.medianSpeedAt(s) } }, stops = stops),
+                SpeedProfileGenerator.Request(g, st, seg.profile, seed, v0 = v0, vEnd = vEnd, lockTime = firstPlan && auto != null, localMedian = traffic?.let { a -> { s: Double -> a.medianSpeedAt(s) } }, stops = stops, flexible = auto != null || stops.isNotEmpty()),
             )
-            PlannedSegment(i, seg, PlanTrajectory(g, plan), startOffset, plan.totalTimeS, g.lengthM, v0, vEnd, g.points, plan.warning, settingsSource = auto?.source ?: "custom")
+            // Say so when the path is only a straight line, or traffic couldn't be used.
+            val notes = listOfNotNull(if (routed.isFallback) routed.notice ?: "Straight line: no route found." else null, trafficNote, plan.warning)
+            PlannedSegment(i, seg, PlanTrajectory(g, plan), startOffset, plan.totalTimeS, g.lengthM, v0, plan.v.last(), g.points, notes.joinToString(" ").ifEmpty { null }, settingsSource = auto?.source ?: "custom")
         }
         is Segment.IndoorZone -> {
             val z = seg.zone
@@ -201,6 +218,7 @@ object TimelinePlanner {
                 }
             }
             val graph = src.roadGraph(seg, f, poly) ?: error("Zone ${i + 1}: roads not loaded")
+            if (graph.edgeCount == 0) error(RoadGraph.noRoadsMessage(z.profile))
             val st = settingsOf(seg)!!
             val sp = StreetPlanner.plan(
                 StreetPlanner.Request(

@@ -1,5 +1,6 @@
 package com.mockroute.core.plan
 
+import com.mockroute.core.Units
 import com.mockroute.core.dist.BoundedGamma
 import com.mockroute.core.geo.GeoMath
 import com.mockroute.core.route.RouteGeometry
@@ -28,7 +29,8 @@ import kotlin.random.Random
  *    Δs/v seconds, and that 1/v cancels the v in g.)
  * 4. Optional curvature cap v ≤ √(2·R) (car/bus), then acceleration limiting: a forward pass from v_0, a backward
  *    pass to v_end (both |a| ≤ a_max).
- * 5. τ(δ) = Σ 2Δs/(v_i + v_{i+1}) decreases monotonically in δ, so bisect δ ∈ [−6, 6] until |τ − T| < 0.5 s; if T
+ * 5. With [Request.flexible], waits and bend speeds give way first when T would need an unnatural pace.
+ * 6. τ(δ) = Σ 2Δs/(v_i + v_{i+1}) decreases monotonically in δ, so bisect δ ∈ [−6, 6] until |τ − T| < 0.5 s; if T
  *    is out of reach, return the closest plan plus a warning.
  *
  * Cost: the map z → v is tabulated once per request (no per-node gamma inversions), so the 50+ bisection
@@ -39,6 +41,15 @@ object SpeedProfileGenerator {
     const val DELTA_RANGE = 6.0
     const val TIME_TOLERANCE_S = 0.5
     const val LATERAL_ACCEL_MPS2 = 2.0
+
+    /** Bends may be taken up to this much faster (lateral up to 2 · 1.5² = 4.5 m/s²) when [Request.flexible]. */
+    const val MAX_BEND_FACTOR = 1.5
+
+    /** Top speed through a U-turn (≈ 8 km/h). */
+    const val U_TURN_SPEED_MPS = 2.2
+
+    /** [Request.flexible]: waits shrink until the pace needs a shift of at most this many standard deviations. */
+    const val COMFORT_DELTA = 2.0
 
     data class Request(
         val geometry: RouteGeometry,
@@ -71,6 +82,11 @@ object SpeedProfileGenerator {
         val targetTimeS: Double? = null,
         /** Stage 7: extra per-position speed cap (m/s) at distance s, e.g. maxspeed or sharp turns. */
         val speedCap: ((Double) -> Double)? = null,
+        /**
+         * The time comes first: random waits ([stops]) are shortened, and bends taken a bit faster, when the total
+         * time would otherwise be out of reach. For data-driven times (the provider's ETA) and street crossings.
+         */
+        val flexible: Boolean = false,
     )
 
     data class Stop(val atM: Double, val durationS: Double)
@@ -121,11 +137,19 @@ object SpeedProfileGenerator {
         req.localMedian?.let { m -> for (i in 0..n) zShift[i] = table.zFor(m(sArr[i])) }
 
         // 4. Static caps (curvature) independent of δ.
-        val cap = DoubleArray(n + 1) { st.vMax }
-        if (req.curvatureCap) {
-            for (i in 0..n) cap[i] = min(cap[i], curvatureSpeedCap(geometry, sArr[i]))
+        val bend = if (req.curvatureCap) DoubleArray(n + 1) { curvatureSpeedCap(geometry, sArr[it]) } else null
+        val extraCap = req.speedCap?.let { f -> DoubleArray(n + 1) { f(sArr[it]).coerceAtLeast(MIN_SPEED_MPS) } }
+        val cap = DoubleArray(n + 1)
+        fun setCaps(bendFactor: Double) {
+            for (i in 0..n) {
+                var c = st.vMax
+                // A U-turn stays slow whatever the factor.
+                bend?.let { b -> c = min(c, if (b[i] <= U_TURN_SPEED_MPS) b[i] else b[i] * bendFactor) }
+                extraCap?.let { e -> c = min(c, e[i]) }
+                cap[i] = c
+            }
         }
-        req.speedCap?.let { f -> for (i in 0..n) cap[i] = min(cap[i], f(sArr[i]).coerceAtLeast(MIN_SPEED_MPS)) }
+        setCaps(1.0)
 
         // Boundary envelope: with a non-zero v0 (or v_end) the nodes near the ends must be fast enough to brake from
         // (or accelerate to) it at a_max, otherwise the accel passes would have to violate the boundary speed.
@@ -150,7 +174,6 @@ object SpeedProfileGenerator {
             zeroNodes += idx
             dwellAt[idx] = (dwellAt[idx] ?: 0.0) + stop.durationS
         }
-        val dwellTotal = dwellAt.values.sum()
 
         val v = DoubleArray(n + 1)
         fun build(delta: Double): Double {
@@ -159,7 +182,7 @@ object SpeedProfileGenerator {
             v[n] = vEnd
             for (i in dwellAt.keys) v[i] = 0.0
             accelLimit(v, ds, a)
-            var tau = dwellTotal
+            var tau = dwellAt.values.sum()
             for (i in 0 until n) tau += 2 * ds / (v[i] + v[i + 1]).coerceAtLeast(1e-9)
             return tau
         }
@@ -167,6 +190,21 @@ object SpeedProfileGenerator {
         // 5. Bisection on δ (τ decreasing in δ).
         var lo = -DELTA_RANGE
         var hi = DELTA_RANGE
+        if (req.flexible && fixedDelta == null) {
+            // Waits first: scale them all down; if that would leave less than a quarter, drop the longest.
+            while (dwellAt.isNotEmpty()) {
+                val excess = build(COMFORT_DELTA) - target
+                if (excess <= TIME_TOLERANCE_S * 0.2) break
+                val keep = 1 - excess / dwellAt.values.sum()
+                if (keep >= 0.25) dwellAt.replaceAll { _, s -> s * keep } else dwellAt.remove(dwellAt.maxBy { it.value }.key)
+            }
+            // Then bends, only as much as needed.
+            var factor = 1.0
+            while (bend != null && factor < MAX_BEND_FACTOR && build(DELTA_RANGE) > target) {
+                factor = min(MAX_BEND_FACTOR, factor + 0.1)
+                setCaps(factor)
+            }
+        }
         val tauSlow = build(lo)
         val tauFast = build(hi)
         var warning: String? = null
@@ -247,9 +285,11 @@ object SpeedProfileGenerator {
         val bx = (p2.lon - p1.lon) * kx
         val by = (p2.lat - p1.lat) * ky
         val cross = abs(ax * by - ay * bx)
-        if (cross < 1e-6) return Double.POSITIVE_INFINITY
         val la = sqrt(ax * ax + ay * ay)
         val lb = sqrt(bx * bx + by * by)
+        // Both neighbours on the same side: the route turns back on itself (interior angle under 30°).
+        if (la > 1 && lb > 1 && (ax * bx + ay * by) / (la * lb) > 0.866) return U_TURN_SPEED_MPS
+        if (cross < 1e-6) return Double.POSITIVE_INFINITY
         val cx = bx - ax
         val cy = by - ay
         val lc = sqrt(cx * cx + cy * cy)
@@ -264,10 +304,7 @@ object SpeedProfileGenerator {
         return sqrt(-2 * ln(u1)) * cos(2 * Math.PI * u2)
     }
 
-    private fun fmt(s: Double): String {
-        val m = (s / 60).toInt()
-        return "%d:%02d".format(m / 60, m % 60)
-    }
+    private fun fmt(s: Double): String = Units.formatDuration(s)
 
     /** Φ(x). */
     internal fun phi(x: Double): Double = 0.5 * Erf.erfc(-x / sqrt(2.0))

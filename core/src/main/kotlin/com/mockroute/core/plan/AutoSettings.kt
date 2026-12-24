@@ -9,7 +9,6 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -18,13 +17,14 @@ import kotlin.random.Random
  * Priority:
  * 1. **Car/Bus with a TomTom analysis** for the step's departure (historic speeds, time-dependent ETA, speed limits
  *    inside TomTom's model) → its fitted settings (Stage 5).
- * 2. **The router's ETA** as given (OpenRouteService/GraphHopper durations already use road classes and speed
- *    limits): time mean = ETA, speed mean = distance / ETA.
+ * 2. **The router's ETA** exactly as given (OpenRouteService/GraphHopper durations already use road classes and
+ *    speed limits): time mean = ETA, speed mean = distance / ETA. No congestion factor and nothing added.
  * 3. **Standard urban speeds for the hour** (walk 4.8 km/h; car night 40 / day 30 / peak 20; bus 0.8 × car).
  *
  * Walking adds **street-crossing waits**: a crossing about every 150 m; at each you stop with a probability and for a
  * gamma-distributed wait that depend on the hour (busier traffic → more red lights and longer waits). The waits are
- * real v = 0 holds in the plan ([crossingStops]); their expected total is added to the time mean.
+ * real v = 0 holds in the plan ([crossingStops]) of trip steps. Their expected total is added to the time mean
+ * only for the standard speeds (3); with a router's ETA the waits have to fit inside it.
  *
  * Time: CV 12 % around the mean (±3 sd, ≥ physical minimum, ≤ 6 h). Speed: CV 20 % (walk 12 %) around the moving
  * average d / moving time, bounds ±60 % (walk ±30 %), ≤ 100 km/h.
@@ -60,15 +60,6 @@ object AutoSettings {
             RoutingProfile.Car -> car
             RoutingProfile.Bus -> max(15.0, 0.8 * car)
         }
-    }
-
-    fun congestionFactor(profile: RoutingProfile, p: Period): Double = when (profile) {
-        RoutingProfile.Walk -> 1.0
-        RoutingProfile.Car, RoutingProfile.Bus -> (when (p) {
-            Period.Night -> 1.0
-            Period.Day -> 1.15
-            Period.MorningPeak, Period.EveningPeak -> 1.35
-        }) * if (profile == RoutingProfile.Bus) 1.15 else 1.0
     }
 
     /** Crossing behaviour by period: (probability of having to stop, mean wait s). */
@@ -143,7 +134,4 @@ object AutoSettings {
         )
         return Result(settings, sourceLabel, wait)
     }
-
-    @Suppress("unused")
-    private fun rms(xs: List<Double>) = sqrt(xs.sumOf { it * it } / max(1, xs.size))
 }

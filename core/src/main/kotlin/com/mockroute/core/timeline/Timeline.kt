@@ -160,7 +160,7 @@ data class Timeline(
     val anchor: LatLon,
     val anchorIsRealLocation: Boolean = true,
     val segments: List<Segment> = emptyList(),
-    /** Mixed into every segment's seed; "Re-roll all" changes it. */
+    /** Mixed into every segment's seed; "Shuffle all" changes it. */
     val seedBase: Long = 1,
 ) {
     val size: Int get() = segments.size
@@ -200,7 +200,8 @@ data class Timeline(
         val newAnchor = if (lo == 0) p else anchor
         return copy(
             anchor = newAnchor,
-            anchorIsRealLocation = if (lo == 0) fromRealLocation else anchorIsRealLocation,
+            // Re-applying the same first point (e.g. after editing or shuffling step 1) doesn't change where it came from.
+            anchorIsRealLocation = if (lo == 0) fromRealLocation || (anchorIsRealLocation && p == anchor) else anchorIsRealLocation,
             segments = segs,
         ).normalized()
     }
@@ -253,7 +254,8 @@ data class Timeline(
         return copy(segments = list).setBoundary(index, seg.start).setBoundary(index + 1, seg.end)
     }
 
-    fun rerollAll(newBase: Long) = copy(seedBase = newBase)
+    /** New random variation for every step (each step counts as shuffled; steps added later start fresh). */
+    fun rerollAll(newBase: Long) = copy(seedBase = newBase, segments = segments.map { it.reroll() })
 
     // ---- validation & fixes ------------------------------------------------------------------
 
@@ -339,8 +341,16 @@ data class Timeline(
     /**
      * A point shared by two steps (one before and one after) is FIXED: nothing may move it. Only the very first
      * point (k = 0) and the very last (k = n) are free. To change a fixed point, delete the steps after it.
+     * A Pause is a single point, so an end point tied to a fixed point by pauses is fixed too.
      */
-    fun isFixed(k: Int): Boolean = k in 1 until size
+    fun isFixed(k: Int): Boolean {
+        if (k !in 0..size) return false
+        var lo = k
+        while (lo > 0 && segments[lo - 1] is Segment.Pause) lo--
+        var hi = k
+        while (hi < size && segments[hi] is Segment.Pause) hi++
+        return (lo..hi).any { it in 1 until size }
+    }
 
     /** Is segment [i]'s start / end fixed? */
     fun startFixed(i: Int): Boolean = isFixed(i)

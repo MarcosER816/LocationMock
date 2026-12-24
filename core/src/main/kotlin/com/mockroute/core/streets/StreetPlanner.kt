@@ -83,6 +83,7 @@ object StreetPlanner {
     fun plan(req: Request): StreetPlan {
         val rng = Random(req.seed)
         val st = req.settings
+        check(req.graph.edgeCount > 0) { RoadGraph.noRoadsMessage(req.profile) }
         val g = req.graph.copy()
         val na = g.insertNode(req.a)
         val nb = g.insertNode(req.b)

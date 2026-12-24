@@ -58,6 +58,7 @@ class RoadGraph private constructor(
 
     /** Nearest point on any edge. */
     fun snap(p: Vec2): Snap {
+        check(edges.isNotEmpty()) { "There are no roads in this area." }
         var best = Snap(0, nodes[0], Double.POSITIVE_INFINITY, 0.0)
         for ((ei, e) in edges.withIndex()) {
             var along = 0.0
@@ -169,6 +170,10 @@ class RoadGraph private constructor(
         private val NO = setOf("no", "private")
         private val YES = setOf("yes", "designated", "permissive")
 
+        /** What to tell the user when the area has no road for [profile]. */
+        fun noRoadsMessage(profile: RoutingProfile): String =
+            "No roads for ${if (profile == RoutingProfile.Walk) "walking" else "driving"} in this area. Make it larger, or tap \"Update streets\"."
+
         /** Mode filter (access tags). */
         fun usable(w: OsmWay, profile: RoutingProfile): Boolean {
             val hw = w.highway ?: return false
@@ -237,7 +242,15 @@ class RoadGraph private constructor(
                                 val pts = (start..k).map { local[ids[run[it]]]!! }
                                 val a = nodeOf(ids[run[start]])
                                 val b = nodeOf(ids[run[k]])
-                                if (a != b) addEdges(edges, a, b, pts, w, maxs, dir)
+                                if (a != b) {
+                                    addEdges(edges, a, b, pts, w, maxs, dir)
+                                } else if (pts.size >= 4) {
+                                    // A loop back to the same junction (cul-de-sac ring, closed path): two halves.
+                                    val m = pts.size / 2
+                                    val mid = nodeOf(ids[run[start + m]])
+                                    addEdges(edges, a, mid, pts.subList(0, m + 1), w, maxs, dir)
+                                    addEdges(edges, mid, a, pts.subList(m, pts.size), w, maxs, dir)
+                                }
                                 start = k
                             }
                         }

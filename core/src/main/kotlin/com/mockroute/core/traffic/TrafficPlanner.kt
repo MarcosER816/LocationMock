@@ -184,9 +184,11 @@ object TrafficPlanner {
         val p95 = weightedPercentile(speeds, weights, 0.95)
         var lo = max(0.0, p5)
         var hi = min(CoupledSliders.V_CAP, 1.1 * p95)
+        // One chunk, or all alike: these are averages over ~1.5 km, and the speed inside a chunk still varies (a car
+        // averaging 30 km/h drives faster between corners). ±0.5 m/s made TomTom's own time unreachable.
         if (hi - lo < 1.0) {
-            lo = max(0.0, mean - 0.5)
-            hi = min(CoupledSliders.V_CAP, mean + 0.5)
+            lo = max(0.0, mean * 0.7)
+            hi = min(CoupledSliders.V_CAP, mean * 1.4)
         }
         val m = mean.coerceIn(lo + 1e-3 * (hi - lo), hi - 1e-3 * (hi - lo))
         val v = if (variance > 0) variance else ((hi - lo) / 6).let { it * it }

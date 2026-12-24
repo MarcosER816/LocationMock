@@ -35,7 +35,10 @@ object Overpass {
     fun cacheKey(query: String): String =
         MessageDigest.getInstance("SHA-256").digest(query.toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
 
-    @Serializable private data class Resp(val elements: List<El> = emptyList())
+    /** Overpass answered, but the query failed on the server (timeout, out of memory): the data is not usable. */
+    class ServerProblem(message: String) : Exception(message)
+
+    @Serializable private data class Resp(val elements: List<El> = emptyList(), val remark: String? = null)
     @Serializable private data class El(
         val type: String,
         val id: Long,
@@ -47,9 +50,13 @@ object Overpass {
 
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
-    /** Parses `out geom;` JSON; ways whose node and geometry arrays don't line up are skipped. */
+    /**
+     * Parses `out geom;` JSON; ways whose node and geometry arrays don't line up are skipped. Overpass reports a
+     * timeout as HTTP 200 with few or no elements and a "remark": that throws [ServerProblem] (never "no roads").
+     */
     fun parse(body: String): List<OsmWay> {
         val r = json.decodeFromString(Resp.serializer(), body)
+        r.remark?.takeIf { it.contains("error", ignoreCase = true) }?.let { throw ServerProblem(it.trim()) }
         return r.elements.filter { it.type == "way" && it.nodes.size >= 2 && it.nodes.size == it.geometry.size && it.geometry.all { g -> g != null } }
             .map { e -> OsmWay(e.id, e.nodes.toLongArray(), e.geometry.map { LatLon(it!!.lat, it.lon) }, e.tags) }
     }
