@@ -21,12 +21,22 @@ data class SimulationState(
     val current: KinematicState? = null,
     /** The simulated position itself, without noise. */
     val exact: KinematicState? = null,
+    /** Since this time round started (see [lap]). */
     val elapsedSeconds: Double = 0.0,
     val finished: Boolean = false,
+    /** 0 = the first time; more when it repeats. */
+    val lap: Int = 0,
+    /** On the way back to the start. */
+    val returning: Boolean = false,
+    /** Waiting at the start until then (wall clock, ms). */
+    val startsAtMs: Long? = null,
     val error: SimError? = null,
 ) {
     val isActive: Boolean get() = status != SimStatus.Idle
 }
+
+/** Where the user steers while moving by hand (the pad on the map writes it, the running simulation reads it). */
+val handControl = com.mockroute.core.trajectory.HandControl()
 
 /** Stage 9 debug overlay: the last ~10 min of (true position, injected position) pairs; empty when noise is off. */
 object NoiseDebug {

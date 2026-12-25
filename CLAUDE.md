@@ -10,7 +10,7 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
 2. ROUTE segments: point-to-point best route OR street-by-street tracing (snapped to roads).
    Per segment: v_min, v_max ∈ [0,100] km/h + speed gamma inside them; t_min, t_max ∈ [0h00,6h00] + time gamma;
    a_max (uncapped) with presets: Walking ≈1.0 m/s² (peaks 2–3), Car ≈1.3 normal (2.2 brisk, 3–4 full throttle),
-   City bus ≈1.0 comfort (1.5–2.5 observed max). Mode: Walk / Car / Bus (Car & Bus enable traffic auto-settings).
+   City bus ≈1.0 comfort (1.5–2.5 observed max). Mode: Walk / Run / Bike / Car / Bus (Car & Bus enable traffic auto-settings).
 3. Feasibility: d ≤ v_max·(t_max − v_max/a_max) (start/end at rest), display rule d ≤ v_max·t_max, and d ≥ v_min·t_min.
    NOTE: the user's text said "max_velocity/max_time" — a typo; we use v·t.
    If infeasible: coupled double slider (v_max, t_max), default = raise t_max. Lowering one raises the other just
@@ -30,9 +30,12 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
    as a grey heatmap). Default speed & time per route step are data-driven (TomTom traffic at that hour → the
    router's own time as given → standard speed for the hour; walkers wait at some crossings inside that time) until
    the user sets them.
-8. Noise: slow time-correlated (Gauss–Markov) drift, 1 Hz, consistent speed/bearing/altitude. Default "Realistic": the
+8. More to do (since 1.2.0): search places (phone's search, then Photon; only when the user taps Search), saved places,
+   places shared from other apps, Run and Bike, moving by hand, preview on the map, leaving later, what happens at the
+   end (stay / go back and repeat / stop), GPX import, one-page help.
+9. Noise: slow time-correlated (Gauss–Markov) drift, 1 Hz, consistent speed/bearing/altitude. Default "Realistic" (shown as "Normal"): the
    dot stays within 1 m of the true path everywhere, no jumps, no missed fixes, as Google Maps shows a real phone
-   (user rule 2026-12-24); the reported accuracy stays a normal 3–7 m. "Light" = half. Only "Heavy" has errors of
+   (user rule 2026-12-24); the reported accuracy stays a normal 3–7 m. "Light" ("Very good") = half. Only "Heavy" ("Bad") has errors of
    several metres (worse in cities and indoors), multipath jumps and missed fixes.
 
 ## Architecture
@@ -72,8 +75,8 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
 - Show a one-time disclaimer that other apps can detect mock locations; testing/privacy use only.
 
 ## UI rules (user preferences, 2026-11-10)
-- Always dark theme with vibrant colours, one per kind of thing (Route blue, Trace cyan, Draw amber, Area purple,
-  Trip green, errors pink). No dynamic colour, no light theme. Dark map by default.
+- Always dark theme with vibrant colours, one per kind of thing (Route blue, Street by street cyan, Draw freely amber,
+  Area purple, Trip green, errors pink; notes that are not errors amber). No dynamic colour, no light theme. Dark map by default.
 - Map (bundled `assets/map_dark.json`, built by `tools/make_map_style.py`): buildings lighter than the streets and
   in 3-D, green areas dark green, water blue.
 - Default speed & time of a route = the provider's values as given, inside the app's limits (100 km/h, 6 h: these win,
@@ -90,6 +93,10 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
 - Buttons are smooth squares (use the wrappers in `ui/Widgets.kt`; never Material's pill buttons).
 - Animations: ease-OUT only, never ease-in, at most 0.1 s (`AppMotion.spec()`).
 - The map always keeps at least 50 % of the screen; bottom panels scroll inside ≤ 45 %.
-- Plain names in the UI (Map / Route / Trace / Draw / Area, Building / Streets, Start, Shuffle, Trip, Prepare
-  trip…); prefer doing things automatically over asking (e.g. Start trip prepares first).
-- New fixed labels go into the Spanish dictionary in `ui/I18n.kt`.
+- Understandable by anyone (user rule 2026-12-24): everyday words, no jargon, codes, request counters or internal names
+  (never "API", "HTTP", "cache", "Overpass", "mean"); one simple control first, exact ones under "Fine tuning" or
+  "Advanced"; confusing things may be removed. Names: Place / Route / Area / Trip; Best way / Street by street / Draw
+  freely; Building / Streets; Be here, Go there now, Start, Stop, Shuffle, Preview, Leave, Stay a while.
+- Prefer doing things automatically over asking (trips work out their times by themselves).
+- Every text also in Spanish: dictionary in `ui/Spanish.kt`, `%s` for changing parts (`I18n.f`). Run
+  `python3 tools/check_spanish.py`: 0 missing.

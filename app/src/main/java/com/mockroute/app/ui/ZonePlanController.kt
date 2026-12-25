@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 import kotlin.random.Random
 
 class GeneratedZone(
@@ -54,7 +53,11 @@ class ZonePlanController(
     private val _status = MutableStateFlow<ZoneStatus>(ZoneStatus.NotReady("Draw the area"))
     val status: StateFlow<ZoneStatus> = _status.asStateFlow()
 
+    /** The area and settings that have been shuffled: until then the plan takes exactly the time that is shown. */
+    @Volatile private var shuffledFor: Pair<ZoneDefinition, SegmentPlanSettings>? = null
+
     fun reroll() {
+        shuffledFor = def.value to settings.value
         _seed.value = Random.nextLong(1, Long.MAX_VALUE)
     }
 
@@ -72,7 +75,7 @@ class ZonePlanController(
 
     init {
         scope.launch {
-            combine(def, settings, _seed, _lock, roads.status) { d, s, seed, lock, r -> Quad(d, s, seed, lock, r) }
+            combine(def, settings, _seed, _lock, roads.status) { d, s, seed, lock, r -> Quad(d, s, seed, lock || shuffledFor != (d to s), r) }
                 .distinctUntilChanged()
                 .debounce(300)
                 .collectLatest { _status.value = compute(it) }
@@ -110,7 +113,7 @@ class ZonePlanController(
         }
         // Start and end must be inside the zone or on its edge, never outside.
         for ((p, name) in listOf(a to "start", b to "end")) {
-            if (!poly.contains(f.toLocal(p), 0.5)) return ZoneStatus.NotReady("The $name point is outside the area: reshape the area to include it, or move the point inside.")
+            if (!poly.contains(f.toLocal(p), 0.5)) return ZoneStatus.NotReady(if (name == "start") "The start point is outside the area: change the shape, or move the point." else "The end point is outside the area: change the shape, or move the point.")
         }
         val graph = roads.graphFor(q.d, f, poly) ?: return ZoneStatus.NotReady("Loading the streets…")
         if (graph.edgeCount == 0) return ZoneStatus.NotReady(com.mockroute.core.streets.RoadGraph.noRoadsMessage(q.d.profile))
@@ -120,18 +123,18 @@ class ZonePlanController(
             val lb = f.toLocal(b)
             val shortest = com.mockroute.core.streets.StreetPlanner.shortestPathM(graph, la, lb)
             lastStreetShortestM = shortest
-            if (!shortest.isFinite()) return@withContext ZoneStatus.NotReady("A and B aren't connected by roads inside the shape")
+            if (!shortest.isFinite()) return@withContext ZoneStatus.NotReady("No street inside the shape joins the start and the end. Make the area larger.")
             if (!ZonePlanner.feasibility(shortest, q.s).feasible) return@withContext ZoneStatus.Infeasible(shortest)
             val sp = com.mockroute.core.streets.StreetPlanner.plan(
                 com.mockroute.core.streets.StreetPlanner.Request(
                     graph, poly, f, la, lb, q.d.mixture(f, poly), q.s, q.d.profile, q.seed, q.lock,
-                    dwellProbability = if (q.d.profile == com.mockroute.core.route.RoutingProfile.Walk) q.d.dwellProbability else 0.0,
+                    dwellProbability = if (q.d.profile.onFoot) q.d.dwellProbability else 0.0,
                     dwellMeanS = q.d.dwellMeanS,
                     mode = q.d.mode,
                     targetTimeS = heldFor(q),
                 ),
             )
-            finish(sp.zone, q.s, f, poly, "${sp.zone.waypoints.size} targets")
+            finish(sp.zone, q.s, f, poly)
         }
     }
 
@@ -140,7 +143,6 @@ class ZonePlanController(
         s: SegmentPlanSettings,
         f: com.mockroute.core.zone.LocalFrame,
         poly: com.mockroute.core.zone.Polygon2,
-        stopsLabel: String,
     ): ZoneStatus {
         val scale = SpeedColorScale.forPlan(zone.plan, s)
         val chunks = PlanRendering.chunks(zone.geometry, zone.plan, scale, chunkM = maxOf(3.0, zone.geometry.lengthM / 1000))
@@ -161,7 +163,7 @@ class ZonePlanController(
         return ZoneStatus.Ready(
             GeneratedZone(
                 zone, s, scale, json, f.toLatLon(poly.centroid),
-                "${PlanController.durationLabel(zone.plan.totalTimeS)} · $stopsLabel · " + String.format(Locale.US, "%.0f m", zone.lengthM),
+                "${PlanController.durationLabel(zone.plan.totalTimeS)} · ${formatDistance(zone.lengthM)}",
             ),
         )
     }
@@ -169,11 +171,11 @@ class ZonePlanController(
     private suspend fun compute(q: Quad): ZoneStatus {
         val d = q.d
         if (d.vertices.size < 3) return ZoneStatus.NotReady("Tap the map to add the area's corners")
-        if (!d.closed) return ZoneStatus.NotReady("Close the shape")
+        if (!d.closed) return ZoneStatus.NotReady("Finish the shape: tap its first corner again")
         val f = d.frame() ?: return ZoneStatus.NotReady("Draw the area")
-        val poly = d.polygon(f) ?: return ZoneStatus.NotReady("The shape crosses itself — fix it")
-        val a = d.entry ?: return ZoneStatus.NotReady("Place the start point (A) on the edge")
-        val b = d.exit ?: return ZoneStatus.NotReady("Place the end point (B) on the edge")
+        val poly = d.polygon(f) ?: return ZoneStatus.NotReady("The outline crosses itself: move a corner")
+        val a = d.entry ?: return ZoneStatus.NotReady("Tap where it starts")
+        val b = d.exit ?: return ZoneStatus.NotReady("Tap where it ends")
         if (d.kind == com.mockroute.core.zone.ZoneKind.Streets) return computeStreets(q, f, poly, a, b)
         val shortest = shortestPath(d) ?: return ZoneStatus.NotReady("Draw the area")
         if (!ZonePlanner.feasibility(shortest, q.s).feasible) return ZoneStatus.Infeasible(shortest)
@@ -185,29 +187,7 @@ class ZonePlanController(
                     d.dwellProbability, d.dwellMeanS, d.wobble, d.mode, heldFor(q),
                 ),
             )
-            val scale = SpeedColorScale.forPlan(zone.plan, q.s)
-            val chunks = PlanRendering.chunks(zone.geometry, zone.plan, scale, chunkM = maxOf(3.0, zone.geometry.lengthM / 1000))
-            val json = buildString {
-                append("""{"type":"FeatureCollection","features":[""")
-                chunks.forEachIndexed { i, c ->
-                    if (i > 0) append(',')
-                    append("""{"type":"Feature","properties":{"color":"""").append(SpeedColorScale.toHex(c.argb))
-                    append(""""},"geometry":{"type":"LineString","coordinates":[""")
-                    c.points.forEachIndexed { j, p ->
-                        if (j > 0) append(',')
-                        append('[').append(p.lon).append(',').append(p.lat).append(']')
-                    }
-                    append("]}}")
-                }
-                append("]}")
-            }
-            ZoneStatus.Ready(
-                GeneratedZone(
-                    zone, q.s, scale, json, f.toLatLon(poly.centroid),
-                    "${PlanController.durationLabel(zone.plan.totalTimeS)} · ${zone.waypoints.size} stops · " +
-                        String.format(Locale.US, "%.0f m walked", zone.lengthM),
-                ),
-            )
+            finish(zone, q.s, f, poly)
         }
     }
 }

@@ -24,7 +24,12 @@ import com.mockroute.app.sim.SimulationState
 import com.mockroute.app.sim.TrajectorySpec
 import com.mockroute.core.Units
 import com.mockroute.core.trajectory.KinematicState
+import com.mockroute.core.trajectory.RepeatingTrajectory
+import com.mockroute.core.trajectory.ReversedTrajectory
 import com.mockroute.core.trajectory.Trajectory
+import com.mockroute.app.data.Arrival
+import com.mockroute.app.ui.I18n
+import com.mockroute.app.ui.UiUnits
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +57,15 @@ class MockLocationService : Service() {
     /** elapsedRealtime when the current run segment started; null while paused. */
     private var runningSinceMs: Long? = null
     private var lastState: KinematicState? = null
+    /** Simulation time when it first got to the end; null until then. */
+    private var arrivedAt: Double? = null
+    /** The user's choice for the end of the way (it can change while running). */
+    @Volatile private var arrival = Arrival.Stay
+
+    override fun onCreate() {
+        super.onCreate()
+        scope.launch { (application as com.mockroute.app.MockRouteApp).settings.settings.collect { arrival = it.arrival } }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -62,13 +76,14 @@ class MockLocationService : Service() {
                 if (newSpec == null) {
                     stopSimulation()
                 } else if (goForeground(newSpec)) {
-                    startSimulation(newSpec, intent.getBooleanExtra(EXTRA_USE_GMS, true))
+                    startSimulation(newSpec, intent.getBooleanExtra(EXTRA_USE_GMS, true), intent.getLongExtra(EXTRA_START_AT, 0))
                 }
             }
             ACTION_PAUSE -> pause()
             ACTION_RESUME -> resume()
             ACTION_STOP -> stopSimulation()
             ACTION_SKIP -> skip()
+            ACTION_GO_NOW -> goNow()
             else -> stopSimulation() // null intent = system restart; never resume on our own
         }
         return START_NOT_STICKY
@@ -88,13 +103,16 @@ class MockLocationService : Service() {
         }
     }
 
-    private fun startSimulation(newSpec: TrajectorySpec, useGms: Boolean) {
+    private fun startSimulation(newSpec: TrajectorySpec, useGms: Boolean, startAtMs: Long) {
+        com.mockroute.app.sim.handControl.release()
+        arrivedAt = null
         tickJob?.cancel()
         spec = newSpec
         trajectory = newSpec.build()
         // Stage 8: "Start from here" starts the global clock at that step.
         accumulatedSeconds = (newSpec as? TrajectorySpec.Timeline)?.startOffsetS ?: 0.0
-        runningSinceMs = SystemClock.elapsedRealtime()
+        // "Leave at 08:30": the clock starts in the future; until then it stands at the start.
+        runningSinceMs = SystemClock.elapsedRealtime() + (startAtMs - System.currentTimeMillis()).coerceIn(0, MAX_WAIT_MS)
         lastState = null
         lastReported = null
         tickJob = scope.launch {
@@ -172,6 +190,7 @@ class MockLocationService : Service() {
 
     private suspend fun CoroutineScope.tickLoop() {
         while (isActive) {
+            repeatIfWanted()
             val traj = trajectory ?: return
             val t = simTimeSeconds()
             // Tick timing (throttling detection) and resume point for trips.
@@ -181,7 +200,7 @@ class MockLocationService : Service() {
             if (tickCount % 60 == 0) holdWakeLock()
             val saveNow = tickCount++ % 5 == 0
             (spec as? TrajectorySpec.Timeline)?.let { tl ->
-                if (saveNow) {
+                if (saveNow && traj === tl.trajectory) { // not while going back
                     if (traj.isFinished(t)) playbackStore.clear()
                     else playbackStore.save(com.mockroute.app.data.PlaybackStore.Saved(tl.name, t, tl.trajectory.durationSeconds, System.currentTimeMillis()))
                 }
@@ -217,17 +236,30 @@ class MockLocationService : Service() {
             }
             lastState = state
             val status = if (runningSinceMs == null) SimStatus.Paused else SimStatus.Running
+            val finished = traj.isFinished(t)
+            val laps = traj as? RepeatingTrajectory
             SimulationRepository.update {
                 SimulationState(
                     status = status,
                     spec = spec,
                     current = lastReported ?: state,
                     exact = state,
-                    elapsedSeconds = t,
-                    finished = traj.isFinished(t),
+                    elapsedSeconds = laps?.inLap(t) ?: t,
+                    finished = finished,
+                    lap = laps?.lapAt(t) ?: if (traj is ReversedTrajectory) 1 else 0,
+                    returning = laps?.isReturning(t) ?: (traj is ReversedTrajectory),
+                    startsAtMs = waitingMs()?.let { System.currentTimeMillis() + it },
                 )
             }
-            notify(buildNotification(spec, state, status, traj.isFinished(t), traj.durationSeconds, t))
+            notify(buildNotification(spec, state, status))
+            if (finished && arrivedAt == null) {
+                arrivedAt = t
+                // Only right on arrival: switching to it later (Settings) shouldn't end what already stays there.
+                if (arrival == Arrival.Stop) {
+                    stopSimulation()
+                    return
+                }
+            }
             // Align to whole seconds of wall-clock to keep a steady 1 Hz.
             delay(TICK_MS - (SystemClock.elapsedRealtime() % TICK_MS))
         }
@@ -235,11 +267,45 @@ class MockLocationService : Service() {
 
     private fun simTimeSeconds(): Double {
         val since = runningSinceMs ?: return accumulatedSeconds
-        return accumulatedSeconds + (SystemClock.elapsedRealtime() - since) / 1000.0
+        return accumulatedSeconds + ((SystemClock.elapsedRealtime() - since) / 1000.0).coerceAtLeast(0.0)
+    }
+
+    /** Time left until it sets off, or null if it already has. */
+    private fun waitingMs(): Long? = runningSinceMs?.let { it - SystemClock.elapsedRealtime() }?.takeIf { it > 0 }
+
+    private fun goNow() {
+        if (trajectory == null) return stopSimulation()
+        if (waitingMs() != null) runningSinceMs = SystemClock.elapsedRealtime()
+    }
+
+    /** "Go back and repeat": at the end the clock keeps running into the way back; switched off, the way under way is finished. */
+    private fun repeatIfWanted() {
+        val traj = trajectory ?: return
+        val t = simTimeSeconds()
+        if (traj is RepeatingTrajectory) {
+            if (arrival == Arrival.Repeat || runningSinceMs == null) return
+            // Not any more: this way ends like the others, at its end.
+            val lap = traj.lapAt(t)
+            trajectory = if (traj.isReturning(t)) ReversedTrajectory(traj.base) else traj.base
+            accumulatedSeconds = traj.inLap(t)
+            runningSinceMs = SystemClock.elapsedRealtime()
+            arrivedAt = null
+            Log.i(TAG, "Stops repeating after lap $lap")
+        } else if (arrival == Arrival.Repeat && spec !is TrajectorySpec.Static && traj.isFinished(t) && runningSinceMs != null) {
+            val base = (traj as? ReversedTrajectory)?.base
+            val repeating = RepeatingTrajectory(base ?: traj)
+            // It may have stayed at the end for a while: the way back starts now, not where it would have been by then.
+            // (A trip started from a later step also goes back to its very start.)
+            accumulatedSeconds = if (base != null) 2 * repeating.lapS else repeating.lapS
+            runningSinceMs = SystemClock.elapsedRealtime()
+            trajectory = repeating
+            arrivedAt = null
+        }
     }
 
     /** Timeline: jump to the start of the next segment (positions stay continuous: it starts where this one ends). */
     private fun skip() {
+        if (waitingMs() != null) return goNow()
         val tl = trajectory as? com.mockroute.core.timeline.TimelineTrajectory ?: return
         val next = tl.nextStart(simTimeSeconds()) ?: return
         accumulatedSeconds = next
@@ -248,7 +314,7 @@ class MockLocationService : Service() {
 
     private fun pause() {
         if (trajectory == null) return stopSimulation() // stale notification action, nothing running
-        if (runningSinceMs == null) return
+        if (runningSinceMs == null || waitingMs() != null) return // nothing moves yet: Stop, or Go now
         accumulatedSeconds = simTimeSeconds()
         runningSinceMs = null
         SimulationRepository.update { it.copy(status = SimStatus.Paused) }
@@ -287,6 +353,8 @@ class MockLocationService : Service() {
         spec = null
         lastState = null
         lastReported = null
+        arrivedAt = null
+        com.mockroute.app.sim.handControl.release()
         noise = null
         releaseWakeLock()
         runningSinceMs = null
@@ -313,29 +381,34 @@ class MockLocationService : Service() {
         runCatching { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n) }
     }
 
-    private fun buildNotification(
-        spec: TrajectorySpec?,
-        state: KinematicState?,
-        status: SimStatus,
-        finished: Boolean = false,
-        durationS: Double? = null,
-        elapsedS: Double = 0.0,
-    ): Notification {
-        val timeline = trajectory as? com.mockroute.core.timeline.TimelineTrajectory
+    private fun buildNotification(spec: TrajectorySpec?, state: KinematicState?, status: SimStatus): Notification {
+        val traj = trajectory
+        val laps = traj as? RepeatingTrajectory
+        val timeline = traj as? com.mockroute.core.timeline.TimelineTrajectory
+        val t = simTimeSeconds()
+        val elapsedS = laps?.inLap(t) ?: t
+        val durationS = laps?.lapS ?: traj?.durationSeconds
+        val finished = traj?.isFinished(t) == true
+        val waiting = waitingMs()
         val title = when {
-            status == SimStatus.Paused -> "Paused"
-            timeline != null && !finished -> "${spec?.label ?: "Trip"} · ${timeline.labelAt(elapsedS)}"
-            finished && spec !is TrajectorySpec.Static -> "Arrived"
-            else -> spec?.label ?: "Simulating"
+            status == SimStatus.Paused -> I18n.tr("Paused")
+            waiting != null -> I18n.f("Leaves at %s", com.mockroute.app.ui.clock((System.currentTimeMillis() + waiting) / 1000.0))
+            finished && spec !is TrajectorySpec.Static -> I18n.tr("Arrived")
+            traj is ReversedTrajectory || laps?.isReturning(t) == true -> I18n.tr("On the way back")
+            laps != null -> I18n.tr("Once more")
+            timeline != null -> "${spec?.label ?: I18n.tr("Trip")} · ${I18n.tr(timeline.labelAt(elapsedS))}"
+            else -> I18n.tr(spec?.label ?: "Simulating")
         }
-        val speedKmh = Units.msToKmh(state?.speedMps ?: 0.0)
+        val speed = UiUnits.speed(state?.speedMps ?: 0.0)
         val text = when {
-            state == null -> "Starting…"
+            state == null -> I18n.tr("Starting…")
+            waiting != null -> I18n.tr("Waiting at the start")
+            finished -> I18n.tr("You stay here until you tap Stop.")
             durationS != null && durationS > 0 -> {
                 val left = Units.formatDuration((durationS - elapsedS).coerceAtLeast(0.0))
-                String.format(Locale.US, "%.1f km/h · %d%% · %s left", speedKmh, (100 * elapsedS / durationS).toInt().coerceIn(0, 100), left)
+                "$speed · ${(100 * elapsedS / durationS).toInt().coerceIn(0, 100)} % · ${I18n.f("%s left", left)}"
             }
-            else -> String.format(Locale.US, "%.1f km/h · %.5f, %.5f", speedKmh, state.lat, state.lon)
+            else -> String.format(Locale.US, "%s · %.5f, %.5f", speed, state.lat, state.lon)
         }
         val open = PendingIntent.getActivity(
             this, 0,
@@ -352,15 +425,17 @@ class MockLocationService : Service() {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        if (durationS != null && durationS > 0 && !finished) {
+        if (durationS != null && durationS > 0 && !finished && waiting == null) {
             b.setProgress(1000, (1000 * elapsedS / durationS).toInt().coerceIn(0, 1000), false)
         }
-        if (status == SimStatus.Paused) {
+        if (waiting != null) {
+            b.addAction(0, I18n.tr("Go now"), actionIntent(ACTION_GO_NOW, 5))
+        } else if (status == SimStatus.Paused) {
             b.addAction(0, getString(R.string.notif_resume), actionIntent(ACTION_RESUME, 2))
-        } else {
+        } else if (spec !is TrajectorySpec.Static && !finished) {
             b.addAction(0, getString(R.string.notif_pause), actionIntent(ACTION_PAUSE, 1))
         }
-        if (timeline != null && timeline.nextStart(elapsedS) != null) b.addAction(0, getString(R.string.notif_next), actionIntent(ACTION_SKIP, 4))
+        if (waiting == null && timeline != null && timeline.nextStart(elapsedS) != null) b.addAction(0, getString(R.string.notif_next), actionIntent(ACTION_SKIP, 4))
         b.addAction(0, getString(R.string.notif_stop), actionIntent(ACTION_STOP, 3))
         return b.build()
     }
@@ -382,12 +457,16 @@ class MockLocationService : Service() {
         private const val ACTION_RESUME = "com.mockroute.app.RESUME"
         private const val ACTION_STOP = "com.mockroute.app.STOP"
         private const val ACTION_SKIP = "com.mockroute.app.SKIP"
+        private const val ACTION_GO_NOW = "com.mockroute.app.GO_NOW"
         private const val EXTRA_USE_GMS = "use_gms"
+        private const val EXTRA_START_AT = "start_at"
+        private const val MAX_WAIT_MS = 7L * 24 * 3600 * 1000
 
         /** Call only from a visible UI action (foreground-service-from-background rules). */
-        fun start(context: Context, spec: TrajectorySpec, useGms: Boolean) {
+        fun start(context: Context, spec: TrajectorySpec, useGms: Boolean, startAtMs: Long = 0) {
             val intent = spec.writeTo(Intent(context, MockLocationService::class.java).setAction(ACTION_START))
                 .putExtra(EXTRA_USE_GMS, useGms)
+                .putExtra(EXTRA_START_AT, startAtMs)
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: IllegalStateException) {
@@ -398,6 +477,7 @@ class MockLocationService : Service() {
 
         fun pause(context: Context) = send(context, ACTION_PAUSE)
         fun skip(context: Context) = send(context, ACTION_SKIP)
+        fun goNow(context: Context) = send(context, ACTION_GO_NOW)
         fun resume(context: Context) = send(context, ACTION_RESUME)
         fun stop(context: Context) {
             if (SimulationRepository.state.value.isActive) send(context, ACTION_STOP)

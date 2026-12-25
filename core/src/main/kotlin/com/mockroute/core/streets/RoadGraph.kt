@@ -167,27 +167,37 @@ class RoadGraph private constructor(
     companion object {
         private val WALK = setOf("primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "pedestrian", "footway", "path", "steps", "track", "primary_link", "secondary_link", "tertiary_link")
         private val CAR = setOf("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link")
+        private val BIKE = CAR - setOf("motorway", "trunk", "motorway_link", "trunk_link") + setOf("cycleway", "path", "track")
         private val NO = setOf("no", "private")
         private val YES = setOf("yes", "designated", "permissive")
 
         /** What to tell the user when the area has no road for [profile]. */
         fun noRoadsMessage(profile: RoutingProfile): String =
-            "No streets for ${if (profile == RoutingProfile.Walk) "walking" else "driving"} in this area. Make it larger, or tap \"Update streets\"."
+            when {
+                profile.onFoot -> "No streets to walk on in this area. Make it larger."
+                profile == RoutingProfile.Bike -> "No streets to cycle on in this area. Make it larger."
+                else -> "No streets to drive on in this area. Make it larger."
+            }
 
         /** Mode filter (access tags). */
         fun usable(w: OsmWay, profile: RoutingProfile): Boolean {
             val hw = w.highway ?: return false
             val access = w.tags["access"]
             return when (profile) {
-                RoutingProfile.Walk -> hw in WALK && w.tags["foot"] != "no" && (access !in NO || w.tags["foot"] in YES)
+                // Roads (not the fast ones) and paths; pavements and stairs only where a sign allows bikes.
+                RoutingProfile.Bike -> w.tags["bicycle"] !in setOf("no", "dismount", "use_sidepath") && hw != "steps" &&
+                    (access !in NO || w.tags["bicycle"] in YES) &&
+                    (hw in BIKE || (hw in WALK && w.tags["bicycle"] in YES))
+                RoutingProfile.Walk, RoutingProfile.Run -> hw in WALK && w.tags["foot"] != "no" && (access !in NO || w.tags["foot"] in YES)
                 RoutingProfile.Car, RoutingProfile.Bus -> hw in CAR && access !in NO && w.tags["motor_vehicle"] !in NO && w.tags["motorcar"] != "no" &&
                     !(hw == "service" && w.tags["service"] in setOf("parking_aisle", "driveway") && profile == RoutingProfile.Bus)
             }
         }
 
-        /** +1 = only along node order, −1 = only against, 0 = both. Walking ignores oneway. */
+        /** +1 = only along node order, −1 = only against, 0 = both. On foot, one-way streets don't matter. */
         fun direction(w: OsmWay, profile: RoutingProfile): Int {
-            if (profile == RoutingProfile.Walk) return 0
+            if (profile.onFoot) return 0
+            if (profile == RoutingProfile.Bike && w.tags["oneway:bicycle"] == "no") return 0
             val ow = w.tags["oneway"]
             return when {
                 ow in setOf("yes", "true", "1") -> 1

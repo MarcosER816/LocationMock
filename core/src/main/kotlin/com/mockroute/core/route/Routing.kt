@@ -6,8 +6,20 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class RoutingProfile(val label: String) {
     Walk("Walk"),
+    Run("Run"),
+    Bike("Bike"),
     Car("Car"),
     Bus("Bus"),
+    ;
+
+    /** Uses pavements, footpaths and stairs, in both directions. */
+    val onFoot: Boolean get() = this == Walk || this == Run
+
+    /** Held up by road traffic (TomTom). */
+    val inTraffic: Boolean get() = this == Car || this == Bus
+
+    /** The router's own time is meant for this way of moving (nobody routes for runners: that is a walker's time). */
+    val routerKnowsTime: Boolean get() = this != Run
 }
 
 /** Attributes that hold over [startM, endM) along the route geometry. */
@@ -77,18 +89,18 @@ interface RoutingProvider {
 
 /** Routing failures with user-friendly messages. */
 sealed class RoutingException(val userMessage: String, cause: Throwable? = null) : Exception(userMessage, cause) {
-    class MissingKey(provider: String) : RoutingException("Routing unavailable: no $provider API key. Using straight lines.")
-    class Unauthorized(provider: String) : RoutingException("$provider rejected the API key (401). Check the key in Settings.")
+    class MissingKey(provider: String) : RoutingException("Straight lines for now. To follow the streets, add the free $provider key in Settings.")
+    class Unauthorized(provider: String) : RoutingException("$provider doesn't accept the key. Check it in Settings.")
     class Forbidden(provider: String) :
-        RoutingException("$provider refused the request (403): the API key is invalid/not activated, or today's quota is used up. Check the key in Settings or try again tomorrow.")
+        RoutingException("$provider said no: the key is wrong or not active yet, or today's free routes are used up.")
     class RateLimited(provider: String) :
-        RoutingException("$provider rate limit reached (429). Wait a minute and try again.")
+        RoutingException("Too many routes at once for $provider. Wait a minute and try again.")
     class NoRoute(provider: String, detail: String?) :
-        RoutingException("$provider found no route here${detail?.let { ": $it" } ?: ""}. Try points closer to a road.")
+        RoutingException("$provider finds no way here. Choose points closer to a street.")
     class Network(provider: String, cause: Throwable?) :
-        RoutingException("Can't reach $provider (offline?). Using straight lines.", cause)
+        RoutingException("Can't reach $provider: check the internet connection. Straight lines for now.", cause)
     class Http(provider: String, code: Int, detail: String?) :
-        RoutingException("$provider error $code${detail?.let { ": $it" } ?: ""}")
+        RoutingException("$provider doesn't work right now (error $code).")
     class Parse(provider: String, cause: Throwable?) :
-        RoutingException("Unexpected response from $provider.", cause)
+        RoutingException("$provider sent an answer the app doesn't understand.", cause)
 }

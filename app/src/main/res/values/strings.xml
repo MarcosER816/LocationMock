@@ -6,8 +6,8 @@
     <string name="notif_resume">Resume</string>
     <string name="notif_stop">Stop</string>
     <string name="notif_next">Next step</string>
-    <string name="notif_deselected_title">MockRoute stopped: no longer the mock location app</string>
-    <string name="notif_deselected_text">Tap to open Developer options → Select mock location app → MockRoute. Then open MockRoute and tap Resume trip.</string>
+    <string name="notif_deselected_title">MockRoute stopped: another app was chosen</string>
+    <string name="notif_deselected_text">Tap here, then “Select mock location app”, and choose MockRoute. Then open MockRoute and tap Go on.</string>
     <string name="tile_label" translatable="false">MockRoute</string>
     <string name="tile_start">Start last trip</string>
     <string name="tile_stop">Stop simulation</string>

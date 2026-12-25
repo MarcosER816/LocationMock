@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-24 — 1.1.0 (easier and safer to use, animated feedback) — CI + release `latest-debug`. Device checklist: docs/TESTING.md (not run yet)._
+_Last updated: 2026-12-25 — 1.2.0 (plain words, more to do: search, by hand, preview, leave later…) — CI + release `latest-debug`. Device checklist: docs/TESTING.md, section 0 first (not run yet)._
 
 **Sections are kept as history: where two of them disagree, the one for the newest version is right.**
 
@@ -69,6 +69,47 @@ _Last updated: 2026-12-24 — 1.1.0 (easier and safer to use, animated feedback)
 - The 2-hour screen-off run and the HyperOS behaviour are untested here (device only).
 - Full translation and full unit switching (see above).
 - Material component animations are stock.
+
+## 1.2.0 (plain words and more to do, 2026-12-25)
+User request: "Make everything more understandable and add more things that the user can do and options, you can delete
+things that are confusing". New rules are in CLAUDE.md → UI rules.
+
+**New things to do**
+- **Search** (`SearchScreen`, `PlacesController`, `net/PlaceSearch`): coordinates and map links are read on the phone
+  (`core/geo/PlaceParser`), then Android's `Geocoder`, then Photon (photon.komoot.io, no key, only on Search, position
+  rounded to 0.1°). **Saved places** and recent searches are JSON strings in DataStore (`core/geo/SavedPlaces`).
+- **From other apps:** `geo:` links and shared text (Google Maps → Share) open the place (`MainActivity`, `vm.receive`).
+- **Place card:** Be here · Go there now (5 ways) · Plan a route · Add to the trip · Copy · Google Maps.
+- **Run and Bike** (`RoutingProfile`): own speeds, accelerations and street rules. ORS and GraphHopper have no running
+  profile, so Run uses the walking route without its time (`routerKnowsTime`).
+- **Move by hand:** `HandControl` + `ManualTrajectory` (`core/trajectory`), steered by `HandCard`; TrajectorySpec.Manual.
+- **At the end** (`Arrival`: stay / repeat / stop; default in Settings, changeable while running): the service swaps in
+  a `RepeatingTrajectory` on arrival; switched off on the way back it finishes that way.
+- **Leave** later (`LeaveUi`, `EXTRA_START_AT`): the service holds the first point until then; Go now starts at once.
+- **Preview:** 15 s playback on the map only (`vm.preview`), nothing is sent to the phone.
+- **GPX import** (`Gpx.read` / `toTimeline`): track or route → a drawn step with its own time; Walk/Run/Bike/Car by speed.
+- Follow the dot, keep the screen on, vibration on/off, light map, 3-D button, "Back to the start" in trips.
+
+**Plainer**
+- Toolbar: Place · Route · Area · Trip. Trace and Draw are now ways of making a route (Best way / Street by street / Draw
+  freely). **?** on the map and Settings → How it works = one page of help.
+- Speed & time: one slider (Slower–Faster) and How even (Steady / Natural / Irregular), `AutoSettings.forTime`; the ranges,
+  curves and acceleration are under Fine tuning. Areas: How long to stay + How fast.
+- Trips work out their times by themselves 600 ms after a change; there is no Prepare button any more.
+- Settings: jargon gone; rare things under Advanced. Messages of the route, traffic and street services rewritten
+  without codes, "API key", "HTTP" or "Overpass".
+- **Removed:** Mode/Mean and Consistency as first controls, request/cache/debug texts, the Google traffic key (never
+  used), seed and target numbers, "Trace"/"Draw" tabs, Prepare trip.
+- **Spanish is complete:** dictionary in `ui/Spanish.kt` (555 texts, `%s` for changing parts); `tools/check_spanish.py` lists
+  what is missing. `I18n.tr` splits lines first, then tries templates, then " · ".
+
+**Fixed on the way**
+- Walking and driving along the very same line kept the first one's time (`RouteToPlan` now carries the router's time).
+- First plan of areas and stays takes exactly the time shown, like routes; Shuffle varies it.
+
+Checked in the sandbox: `:core:test`, `:app:assembleDebug`, Robolectric tests (view model, service, all screens in both
+languages). **Not testable there:** the map screen (native MapLibre), Photon's real answers (the host is blocked; the
+format is tested with a sample) and everything that depends on the phone.
 
 ## 1.1.0 (easier to use, visible feedback, no dead ends, 2026-12-24)
 User request: "more intuitive, more feedback through animations, easy to do what they're meant to, not let them do what
@@ -173,12 +214,10 @@ The user asked to check the whole app for bugs or misconceptions; everything fou
   `seedOffset == 0` in a trip that was never "Shuffle all"-ed (`seedBase == 1`).
 
 ## Remaining ideas
-- **GPX import** (turn a recorded track into a route step).
 - **Bus stops from OSM** (dwell at real stops for Bus; `highway=bus_stop` via Overpass).
 - **Elevation API** (terrain-following altitude along routes instead of one base value per step).
 - **Floor plans / multi-floor buildings** (inner walls, doors, stairs, altitude per floor).
-- Google Routes traffic provider; turn restrictions and traffic lights in street areas; real string resources for
-  every label; accuracy-aware resume (re-plan from the exact stop position).
+- Google Routes traffic provider; turn restrictions and traffic lights in street areas; accuracy-aware resume (re-plan from the exact stop position).
 
 ### Stage 9 — GPS noise (0.9.0)
 - **`noise.GpsNoiseModel(settings, seed)`** (`:core`, seeded, stateful): `next(truth, environment, dt = 1 s):

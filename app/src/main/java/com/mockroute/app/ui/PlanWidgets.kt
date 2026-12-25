@@ -23,9 +23,9 @@ import com.mockroute.core.plan.SpeedColorScale
 import com.mockroute.core.plan.SpeedPlan
 import java.util.Locale
 
-private fun kmh(v: Double) = String.format(Locale.US, "%.0f", v * 3.6)
+private fun rounded(mps: Double) = String.format(Locale.US, "%.0f", mps * if (UiUnits.imperial) 2.236936 else 3.6)
 
-/** Gradient legend: green (slow) → yellow (mean) → red (fast), labelled in km/h. */
+/** Gradient legend: green (slow) → yellow (mean) → red (fast), with its numbers. */
 @Composable
 fun SpeedLegend(scale: SpeedColorScale, modifier: Modifier = Modifier) {
     val colors = remember(scale) {
@@ -33,7 +33,7 @@ fun SpeedLegend(scale: SpeedColorScale, modifier: Modifier = Modifier) {
     }
     Surface(modifier, shape = MaterialTheme.shapes.medium, shadowElevation = 3.dp, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp).width(150.dp)) {
-            Text("Speed (km/h)", style = MaterialTheme.typography.labelSmall)
+            Text(if (UiUnits.imperial) "Speed (mph)" else "Speed (km/h)", style = MaterialTheme.typography.labelSmall)
             androidx.compose.foundation.layout.Box(
                 Modifier.fillMaxWidth().height(8.dp).drawWithCache {
                     val brush = Brush.horizontalGradient(colors)
@@ -41,9 +41,9 @@ fun SpeedLegend(scale: SpeedColorScale, modifier: Modifier = Modifier) {
                 },
             )
             Row(Modifier.fillMaxWidth()) {
-                Text(kmh(scale.low), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
-                Text(kmh(scale.mid), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
-                Text(kmh(scale.high), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End)
+                Text(rounded(scale.low), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+                Text(rounded(scale.mid), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                Text(rounded(scale.high), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End)
             }
         }
     }
@@ -85,8 +85,8 @@ fun SpeedOverTimeChart(plan: SpeedPlan, scale: SpeedColorScale, modifier: Modifi
             },
         )
         Row(Modifier.fillMaxWidth()) {
-            Text("0 min", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
-            Text("max ${kmh(plan.maxSpeedMps)} km/h", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+            Text("0", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+            Text(I18n.f("at most %s", UiUnits.speed(plan.maxSpeedMps)), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
             Text(fmtHmm(plan.totalTimeS), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End)
         }
     }

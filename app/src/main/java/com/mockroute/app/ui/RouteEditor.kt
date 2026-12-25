@@ -54,7 +54,9 @@ data class RouteEditorState(
     val canUndo: Boolean get() = TraceEdits.undo(waypoints, lockA, lockB) != waypoints
     val canClear: Boolean get() = TraceEdits.clear(waypoints, lockA, lockB) != waypoints
 
-    val loading: Boolean get() = if (mode == EditMode.PointToPoint) p2pLoading else legs.any { it.result == null }
+    /** Also right after changing the way of moving, while the route shown is still the other one's. */
+    val loading: Boolean
+        get() = if (mode == EditMode.PointToPoint) p2pLoading || (p2pResult != null && p2pResult.profile != profile) else legs.any { it.result == null }
 
     /** The current segment's route (for streets: all finished legs joined). */
     val result: RouteResult? get() = when (mode) {

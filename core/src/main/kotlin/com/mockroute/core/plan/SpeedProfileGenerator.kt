@@ -65,7 +65,7 @@ object SpeedProfileGenerator {
         /** Correlation length L of the speed variations; null = profile default. */
         val correlationLengthM: Double? = null,
         /** Cap speeds in bends at √(2·R) (lateral 2 m/s²); default on for car/bus. */
-        val curvatureCap: Boolean = profile != RoutingProfile.Walk,
+        val curvatureCap: Boolean = !profile.onFoot,
         /** Node spacing; null = 5 m (≤ 10 km) or 10 m. */
         val stepM: Double? = null,
         /**
@@ -92,7 +92,8 @@ object SpeedProfileGenerator {
     data class Stop(val atM: Double, val durationS: Double)
 
     fun defaultCorrelationLength(profile: RoutingProfile): Double = when (profile) {
-        RoutingProfile.Walk -> 150.0
+        RoutingProfile.Walk, RoutingProfile.Run -> 150.0
+        RoutingProfile.Bike -> 250.0
         RoutingProfile.Car, RoutingProfile.Bus -> 400.0
     }
 
@@ -213,13 +214,13 @@ object SpeedProfileGenerator {
             fixedDelta != null -> fixedDelta
             target >= tauSlow -> {
                 if (target - tauSlow > TIME_TOLERANCE_S) {
-                    warning = "Can't be slow enough for ${fmt(target)}; slowest plan takes ${fmt(tauSlow)}."
+                    warning = "With these speeds it takes ${fmt(tauSlow)} at most, not ${fmt(target)}."
                 }
                 lo
             }
             target <= tauFast -> {
                 if (tauFast - target > TIME_TOLERANCE_S) {
-                    warning = "Can't be fast enough for ${fmt(target)}; fastest plan takes ${fmt(tauFast)}."
+                    warning = "With these speeds it takes ${fmt(tauFast)} at least, not ${fmt(target)}."
                 }
                 hi
             }

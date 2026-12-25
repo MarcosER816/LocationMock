@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.mockroute.core.geo.SavedPlace
 import com.mockroute.core.plan.SegmentPlanSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.Json
@@ -26,6 +27,18 @@ data class RealFix(
     val altitudeM: Double,
     val timeMillis: Long,
 )
+
+/** What happens when a route, area or trip ends. */
+enum class Arrival(val id: String, val label: String) {
+    Stay("stay", "Stay there"),
+    Repeat("repeat", "Go back and repeat"),
+    Stop("stop", "Stop simulating"),
+    ;
+
+    companion object {
+        fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: Stay
+    }
+}
 
 data class AppSettings(
     val wizardCompleted: Boolean = false,
@@ -56,6 +69,12 @@ data class AppSettings(
     val overpassRequestCount: Int = 0,
     /** Stage 9: GPS noise. */
     val noise: com.mockroute.core.noise.NoiseSettings = com.mockroute.core.noise.NoiseSettings(),
+    val arrival: Arrival = Arrival.Stay,
+    val keepScreenOn: Boolean = false,
+    val vibration: Boolean = true,
+    val savedPlaces: List<SavedPlace> = emptyList(),
+    /** Newest first. */
+    val recentPlaces: List<SavedPlace> = emptyList(),
 )
 
 class SettingsRepository(private val context: Context) {
@@ -84,6 +103,11 @@ class SettingsRepository(private val context: Context) {
         val overpassDay = stringPreferencesKey("overpass_request_day")
         val overpassCount = intPreferencesKey("overpass_request_count")
         val noise = stringPreferencesKey("noise_settings_v1")
+        val arrival = stringPreferencesKey("arrival")
+        val keepScreenOn = booleanPreferencesKey("keep_screen_on")
+        val vibration = booleanPreferencesKey("vibration")
+        val savedPlaces = stringPreferencesKey("saved_places_v1")
+        val recentPlaces = stringPreferencesKey("recent_places_v1")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { it.toSettings() }
@@ -95,6 +119,19 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLanguage(l: String) = context.dataStore.edit { it[Keys.language] = l }
     suspend fun setImperial(on: Boolean) = context.dataStore.edit { it[Keys.imperial] = on }
     suspend fun setMapStyle(s: String) = context.dataStore.edit { it[Keys.mapStyle] = s }
+
+    suspend fun setArrival(a: Arrival) = context.dataStore.edit { it[Keys.arrival] = a.id }
+    suspend fun setKeepScreenOn(on: Boolean) = context.dataStore.edit { it[Keys.keepScreenOn] = on }
+    suspend fun setVibration(on: Boolean) = context.dataStore.edit { it[Keys.vibration] = on }
+    suspend fun setSavedPlaces(places: List<SavedPlace>) = context.dataStore.edit { it[Keys.savedPlaces] = SavedPlace.encode(places) }
+
+    /** [p] was searched for: it comes first in the recent ones. */
+    suspend fun addRecentPlace(p: SavedPlace) = context.dataStore.edit {
+        val others = SavedPlace.decode(it[Keys.recentPlaces]).filter { o -> o.name != p.name || o.detail != p.detail }
+        it[Keys.recentPlaces] = SavedPlace.encode((listOf(p) + others).take(8))
+    }
+
+    suspend fun clearRecentPlaces() = context.dataStore.edit { it.remove(Keys.recentPlaces) }
 
     suspend fun setDisclaimerAccepted(ok: Boolean) = context.dataStore.edit { it[Keys.disclaimerAccepted] = ok }
 
@@ -184,6 +221,11 @@ class SettingsRepository(private val context: Context) {
             noise = this[Keys.noise]?.let {
                 runCatching { Json { ignoreUnknownKeys = true }.decodeFromString(com.mockroute.core.noise.NoiseSettings.serializer(), it) }.getOrNull()
             } ?: com.mockroute.core.noise.NoiseSettings(),
+            arrival = Arrival.fromId(this[Keys.arrival]),
+            keepScreenOn = this[Keys.keepScreenOn] ?: false,
+            vibration = this[Keys.vibration] ?: true,
+            savedPlaces = SavedPlace.decode(this[Keys.savedPlaces]),
+            recentPlaces = SavedPlace.decode(this[Keys.recentPlaces]),
         )
     }
 }

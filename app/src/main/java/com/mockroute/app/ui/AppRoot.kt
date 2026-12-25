@@ -34,10 +34,23 @@ import com.mockroute.app.setup.SetupIntents
 import com.mockroute.app.ui.theme.AppMotion
 import kotlinx.coroutines.delay
 
-private enum class Screen { Onboarding, Map, Wizard, Settings, Plan, Timeline }
+private enum class Screen { Onboarding, Map, Wizard, Settings, Plan, Timeline, Search, Help }
+
+/** For those who don't want the phone to vibrate. */
+private object NoHaptics : androidx.compose.ui.hapticfeedback.HapticFeedback {
+    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+}
 
 @Composable
 fun AppRoot(vm: MainViewModel = viewModel()) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalHapticFeedback provides if (settings?.vibration == false) NoHaptics else LocalHapticFeedback.current,
+    ) { Screens(vm) }
+}
+
+@Composable
+private fun Screens(vm: MainViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val editorState by vm.editor.state.collectAsStateWithLifecycle()
     var screen by rememberSaveable { mutableStateOf<Screen?>(null) }
@@ -53,6 +66,30 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
             loaded.wizardCompleted -> Screen.Map
             else -> Screen.Wizard
         }
+    }
+
+    /** Where the search was opened, to go back there. */
+    var searchFrom by rememberSaveable { mutableStateOf(Screen.Map) }
+    var helpFrom by rememberSaveable { mutableStateOf(Screen.Map) }
+    fun openSearch(from: Screen) {
+        searchFrom = from
+        screen = Screen.Search
+    }
+
+    // A location sent from another app (once the app is set up): show it, or look it up.
+    val incoming by vm.incoming.collectAsStateWithLifecycle()
+    LaunchedEffect(incoming, screen) {
+        if (incoming == null || screen == null || screen == Screen.Onboarding || screen == Screen.Wizard) return@LaunchedEffect
+        if (vm.takeIncoming()) openSearch(Screen.Map) else screen = Screen.Map
+    }
+
+    // Only while the app is open: Android ignores this for covered windows.
+    val sim by vm.simulation.collectAsStateWithLifecycle()
+    val view = androidx.compose.ui.platform.LocalView.current
+    val stayOn = loaded.keepScreenOn && sim.isActive
+    androidx.compose.runtime.DisposableEffect(view, stayOn) {
+        view.keepScreenOn = stayOn
+        onDispose { view.keepScreenOn = false }
     }
 
     // Something started to play from the trip screen: show it on the map.
@@ -75,6 +112,11 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 onOpenPlan = { screen = Screen.Plan },
                 onOpenTimeline = { screen = Screen.Timeline },
                 onOpenSetup = { screen = Screen.Wizard },
+                onOpenSearch = { openSearch(Screen.Map) },
+                onOpenHelp = {
+                    helpFrom = Screen.Map
+                    screen = Screen.Help
+                },
                 active = onMap,
             )
         }
@@ -88,8 +130,9 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
         if (shown != null) kept.SaveableStateProvider(shown.name) {
             when (shown) {
                 Screen.Onboarding -> OnboardingScreen(onDone = {
+                    // Seen again from the help: back to where it was opened.
+                    screen = if (loaded.onboardingDone && loaded.wizardCompleted) Screen.Help else if (loaded.wizardCompleted) Screen.Map else Screen.Wizard
                     vm.finishOnboarding()
-                    screen = if (loaded.wizardCompleted) Screen.Map else Screen.Wizard
                 })
                 Screen.Wizard -> {
                     BackHandler(enabled = loaded.wizardCompleted) { screen = Screen.Map }
@@ -100,7 +143,18 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 }
                 Screen.Settings -> {
                     BackHandler { screen = Screen.Map }
-                    SettingsScreen(vm, onBack = { screen = Screen.Map }, onCheckSetup = { screen = Screen.Wizard })
+                    SettingsScreen(vm, onBack = { screen = Screen.Map }, onCheckSetup = { screen = Screen.Wizard }, onHelp = {
+                        helpFrom = Screen.Settings
+                        screen = Screen.Help
+                    })
+                }
+                Screen.Help -> {
+                    BackHandler { screen = helpFrom }
+                    HelpScreen(onBack = { screen = helpFrom }, onIntro = { screen = Screen.Onboarding })
+                }
+                Screen.Search -> {
+                    BackHandler { screen = searchFrom }
+                    SearchScreen(vm, onBack = { screen = searchFrom }, onChosen = { screen = searchFrom })
                 }
                 Screen.Plan -> {
                     BackHandler { screen = Screen.Map }
@@ -108,7 +162,10 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 }
                 Screen.Timeline -> {
                     BackHandler { screen = Screen.Map }
-                    TimelineScreen(vm, onBack = { screen = Screen.Map }, onEditOnMap = { screen = Screen.Map })
+                    TimelineScreen(vm, onBack = { screen = Screen.Map }, onEditOnMap = { screen = Screen.Map }, onSearch = {
+                        vm.places.prepare(it)
+                        openSearch(Screen.Timeline)
+                    })
                 }
                 Screen.Map -> Box(Modifier.fillMaxSize()) // see-through: the map is behind
             }
@@ -159,11 +216,11 @@ private fun CommonDialogs(vm: MainViewModel) {
     if (notMockApp) {
         AlertDialog(
             onDismissRequest = vm::dismissNotMockAppDialog,
-            title = { Text("MockRoute isn't the mock location app") },
+            title = { Text("One more step") },
             text = {
                 Text(
-                    "Android only lets the selected mock location app change your location.\n\n" +
-                        "Settings → Additional settings → Developer options → Select mock location app → MockRoute",
+                    "Android only lets one app change the location, and it has to be chosen by you.\n\n" +
+                        "In Developer options, tap “Select mock location app” and choose MockRoute.",
                 )
             },
             confirmButton = {
@@ -192,5 +249,5 @@ fun DisclaimerDialog(onAccept: () -> Unit, onDismiss: () -> Unit) {
 }
 
 const val DISCLAIMER_TEXT =
-    "Other apps can detect mock locations (Android marks every simulated fix with Location.isMock), and some " +
-        "apps refuse to work or flag your account when they see one. Use MockRoute for testing and privacy only."
+    "Other apps can see that the location is simulated (Android tells them). Some then refuse to work, or block your " +
+        "account. Use MockRoute only for testing and for your privacy."

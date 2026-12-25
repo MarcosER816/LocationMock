@@ -74,7 +74,7 @@ class TimelinePlan(val timeline: Timeline, val startEpochS: Long, val segments: 
         is Segment.Route -> "Route"
         is Segment.IndoorZone -> "Building"
         is Segment.StreetZone -> "Streets"
-        is Segment.Pause -> "Pause"
+        is Segment.Pause -> "Stay"
     }
 }
 
@@ -168,7 +168,7 @@ object TimelinePlanner {
         firstPlan: Boolean = false,
     ): PlannedSegment = when (seg) {
         is Segment.Pause -> {
-            val d = seg.duration.distribution().sample(Random(seed)).coerceAtLeast(1.0)
+            val d = (if (firstPlan) seg.duration.typical() else seg.duration.distribution().sample(Random(seed))).coerceAtLeast(1.0)
             PlannedSegment(i, seg, HoldTrajectory(seg.at, d), startOffset, d, 0.0, 0.0, 0.0, listOf(seg.at))
         }
         is Segment.Route -> {
@@ -179,7 +179,7 @@ object TimelinePlanner {
             if (pts.isEmpty() || com.mockroute.core.geo.GeoMath.haversineMeters(pts.first(), seg.start) > 0.05) pts.add(0, seg.start)
             if (com.mockroute.core.geo.GeoMath.haversineMeters(pts.last(), seg.end) > 0.05) pts.add(seg.end)
             g = RouteGeometry.of(pts)
-            require(g.lengthM >= 1.0) { "Route ${i + 1}: set its end point" }
+            require(g.lengthM >= 1.0) { "Choose where this route goes." }
             val depart = startEpochS + startOffset.toLong()
             var trafficNote: String? = null
             val traffic = try {
@@ -187,7 +187,7 @@ object TimelinePlanner {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                trafficNote = "Planned without traffic: ${e.message ?: e.javaClass.simpleName}"
+                trafficNote = (e as? com.mockroute.core.traffic.TrafficException)?.userMessage ?: "Couldn't check the traffic (${e.javaClass.simpleName})."
                 null
             }
             // Custom settings if the user set them; otherwise data-driven ones for this hour (traffic / ETA / standard).
@@ -199,36 +199,36 @@ object TimelinePlanner {
                 SpeedProfileGenerator.Request(g, st, seg.profile, seed, v0 = v0, vEnd = vEnd, lockTime = firstPlan, localMedian = traffic?.let { a -> { s: Double -> a.medianSpeedAt(s) } }, stops = stops, flexible = auto != null || stops.isNotEmpty()),
             )
             // Say so when the path is only a straight line, or traffic couldn't be used.
-            val notes = listOfNotNull(if (routed.isFallback) routed.notice ?: "Straight line: no route found." else null, trafficNote, plan.warning)
-            PlannedSegment(i, seg, PlanTrajectory(g, plan), startOffset, plan.totalTimeS, g.lengthM, v0, plan.v.last(), g.points, notes.joinToString(" ").ifEmpty { null }, settingsSource = auto?.source ?: "custom")
+            val notes = listOfNotNull(if (routed.isFallback) routed.notice ?: "Straight lines for now." else null, trafficNote, plan.warning)
+            PlannedSegment(i, seg, PlanTrajectory(g, plan), startOffset, plan.totalTimeS, g.lengthM, v0, plan.v.last(), g.points, notes.joinToString("\n").ifEmpty { null }, settingsSource = auto?.source ?: "custom")
         }
         is Segment.IndoorZone -> {
             val z = seg.zone
-            val f = z.frame() ?: error("draw this area's shape first (Edit)")
-            val poly = z.polygon(f) ?: error("this area's outline crosses itself (Edit)")
+            val f = z.frame() ?: error("Draw the shape of this area.")
+            val poly = z.polygon(f) ?: error("The outline crosses itself: move a corner")
             val st = settingsOf(seg)!!
             val zp = ZonePlanner.plan(
-                ZonePlanner.Request(poly, f, f.toLocal(seg.start), f.toLocal(seg.end), z.mixture(f, poly), st, seed, false, z.dwellProbability, z.dwellMeanS, z.wobble, z.mode),
+                ZonePlanner.Request(poly, f, f.toLocal(seg.start), f.toLocal(seg.end), z.mixture(f, poly), st, seed, firstPlan, z.dwellProbability, z.dwellMeanS, z.wobble, z.mode),
             )
             PlannedSegment(i, seg, zp, startOffset, zp.durationSeconds, zp.lengthM, 0.0, 0.0, zp.geometry.points, zp.warning, settingsSource = if (seg.settings == null) "standard for buildings" else "custom")
         }
         is Segment.StreetZone -> {
             val z = seg.zone
-            val f = z.frame() ?: error("draw this area's shape first (Edit)")
-            val poly = z.polygon(f) ?: error("this area's outline crosses itself (Edit)")
+            val f = z.frame() ?: error("Draw the shape of this area.")
+            val poly = z.polygon(f) ?: error("The outline crosses itself: move a corner")
             // Street zones: start and end must be inside the zone or on its edge, never outside.
             for ((p, k) in listOf(seg.start to i, seg.end to i + 1)) {
                 require(poly.contains(f.toLocal(p), Timeline.EDGE_TOLERANCE_M)) {
-                    "Point ${Timeline.pointLabel(k)} is outside the streets area: reshape the area so it contains the point"
+                    "${Timeline.pointLabel(k)} is outside the area."
                 }
             }
-            val graph = src.roadGraph(seg, f, poly) ?: error("the streets of this area aren't loaded")
+            val graph = src.roadGraph(seg, f, poly) ?: error("The streets of this area aren't loaded yet.")
             if (graph.edgeCount == 0) error(RoadGraph.noRoadsMessage(z.profile))
             val st = settingsOf(seg)!!
             val sp = StreetPlanner.plan(
                 StreetPlanner.Request(
-                    graph, poly, f, f.toLocal(seg.start), f.toLocal(seg.end), z.mixture(f, poly), st, z.profile, seed,
-                    dwellProbability = if (z.profile == RoutingProfile.Walk) z.dwellProbability else 0.0,
+                    graph, poly, f, f.toLocal(seg.start), f.toLocal(seg.end), z.mixture(f, poly), st, z.profile, seed, lockTime = firstPlan,
+                    dwellProbability = if (z.profile.onFoot) z.dwellProbability else 0.0,
                     dwellMeanS = z.dwellMeanS, mode = z.mode, v0 = v0, vEnd = vEnd, connectEndpoints = true,
                 ),
             )

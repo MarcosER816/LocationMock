@@ -10,6 +10,7 @@ import androidx.activity.viewModels
 import com.mockroute.app.ui.AppRoot
 import com.mockroute.app.ui.MainViewModel
 import com.mockroute.app.ui.theme.MockRouteTheme
+import com.mockroute.core.geo.PlaceParser
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -39,12 +40,18 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
-    /** Launcher shortcut / Quick Settings tile: "start my last trip" (the app is visible, so this is a UI action). */
+    /**
+     * Launcher shortcut / Quick Settings tile: "start my last trip" (the app is visible, so this is a UI action).
+     * Or a place sent from another app: only shown on the map, nothing starts by itself.
+     */
     private fun handle(intent: Intent?) {
-        if (intent?.action != ACTION_PLAY_LAST) return
-        // Reopened from Recents, Android repeats the old intent: that isn't a new request to start.
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        vm.playLastTrip()
+        // Reopened from Recents, Android repeats the old intent: that isn't a new request.
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        when (intent.action) {
+            ACTION_PLAY_LAST -> vm.playLastTrip()
+            Intent.ACTION_VIEW -> intent.dataString?.let { vm.receive(PlaceParser.parseGeo(it)) }
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.receive(PlaceParser.parseShared(it)) }
+        }
     }
 
     companion object {

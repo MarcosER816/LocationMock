@@ -1,16 +1,11 @@
 package com.mockroute.app.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.runtime.State
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import kotlinx.coroutines.flow.collectLatest
@@ -30,8 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +33,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -55,13 +50,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mockroute.app.R
+import com.mockroute.app.data.Arrival
 import com.mockroute.app.map.TileStyle
-import com.mockroute.app.sim.SimStatus
 import com.mockroute.app.sim.TrajectorySpec
-import com.mockroute.core.Units
 import com.mockroute.core.geo.GeoMath
 import com.mockroute.core.geo.LatLon
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.maplibre.compose.camera.CameraMoveReason
 import org.maplibre.compose.camera.CameraPosition
 import org.maplibre.compose.camera.CameraState
 import org.maplibre.compose.camera.rememberCameraState
@@ -102,6 +98,8 @@ fun MapScreen(
     onOpenPlan: () -> Unit,
     onOpenTimeline: () -> Unit = {},
     onOpenSetup: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
+    onOpenHelp: () -> Unit = {},
     /** False while another screen covers the map (it stays behind them, so it never reloads or loses its place). */
     active: Boolean = true,
 ) {
@@ -110,25 +108,25 @@ fun MapScreen(
     val selected by vm.selected.collectAsStateWithLifecycle()
     val capturing by vm.capturing.collectAsStateWithLifecycle()
     val editor by vm.editor.state.collectAsStateWithLifecycle()
-    val plan by vm.plan.collectAsStateWithLifecycle()
+    val selectedName by vm.selectedName.collectAsStateWithLifecycle()
+    val byHand by vm.byHand.collectAsStateWithLifecycle()
+    val preview by vm.preview.collectAsStateWithLifecycle()
     val planStatus by vm.planner.status.collectAsStateWithLifecycle()
-    val lockTime by vm.planner.lockTime.collectAsStateWithLifecycle()
     val trafficStatus by vm.traffic.status.collectAsStateWithLifecycle()
     val zoneState by vm.zone.state.collectAsStateWithLifecycle()
     val zoneStatus by vm.zonePlanner.status.collectAsStateWithLifecycle()
-    val zoneLock by vm.zonePlanner.lockTime.collectAsStateWithLifecycle()
     val indoor = editor.mode == EditMode.Indoor
     val editingSegment by vm.editingSegment.collectAsStateWithLifecycle()
     val timelineOnMap by vm.timelineOnMap.collectAsStateWithLifecycle()
     val timeline by vm.timelines.timeline.collectAsStateWithLifecycle()
     val timelinePlan by vm.timelines.plan.collectAsStateWithLifecycle()
     val showTimeline = timelineOnMap && editor.mode == EditMode.Explore
-    val departure by vm.traffic.departure.collectAsStateWithLifecycle()
     // Tap on the plan line → speed & ETA at that point.
     var inspect by remember { mutableStateOf<PlanInspection?>(null) }
     val scope = rememberCoroutineScope()
     val editing = editor.mode != EditMode.Explore
     val starting by vm.starting.collectAsStateWithLifecycle()
+    val startPending by vm.startPending.collectAsStateWithLifecycle()
     val needsSetup by vm.needsSetup.collectAsStateWithLifecycle()
     var confirmCancel by remember { mutableStateOf(false) }
 
@@ -143,8 +141,10 @@ fun MapScreen(
     }
     val picked = selected.takeIf { !editing || sim.isActive } // otherwise its card isn't shown
     // Back closes the topmost thing instead of leaving the app. (While simulating it leaves: the simulation goes on.)
-    BackHandler(enabled = active && (inspect != null || picked != null || (!sim.isActive && (editing || showTimeline)))) {
+    BackHandler(enabled = active && (preview != null || byHand || inspect != null || picked != null || (!sim.isActive && (editing || showTimeline)))) {
         when {
+            preview != null -> vm.stopPreview()
+            byHand -> vm.stopMovingByHand()
             inspect != null -> inspect = null
             picked != null -> vm.select(null)
             editingSegment != null -> finishStep()
@@ -164,7 +164,8 @@ fun MapScreen(
     // Map style (Settings): dark by default; falls back along the chain if a style can't be loaded.
     // Dark = MockRoute's own style bundled in the APK (assets/map_dark.json, built by tools/make_map_style.py):
     // blue water, dark-green parks, buildings lighter than the streets and in 3-D. Online styles are the fallbacks.
-    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val appContext = context.applicationContext
     val bundledDark = remember { runCatching { appContext.assets.open("map_dark.json").bufferedReader().use { it.readText() } }.getOrNull() }
     val styleChain: List<BaseStyle> = remember(settings?.mapStyle, bundledDark) {
         val mapStyle = settings?.mapStyle ?: "dark"
@@ -179,6 +180,13 @@ fun MapScreen(
     val resumable by vm.resumable.collectAsStateWithLifecycle()
     // The map always keeps at least half of the screen: everything at the bottom shares at most 45 % of it.
     val maxBottom = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.45f).dp
+
+    /** Opens the search; places near the middle of the map come first. */
+    fun search(purpose: SearchFor) {
+        vm.places.near = cameraState.position.target.let { LatLon(it.latitude, it.longitude) }
+        vm.places.prepare(purpose)
+        onOpenSearch()
+    }
 
     fun flyTo(p: LatLon, zoom: Double = 16.0) = scope.launch {
         cameraState.animateTo(
@@ -227,6 +235,32 @@ fun MapScreen(
     val popPicked = rememberPop(selected)
     val mockShown = rememberGlide(sim.current?.position)
 
+    // Follow the dot until the map is moved by hand.
+    var follow by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(byHand) { if (byHand) follow = true }
+    LaunchedEffect(sim.isActive) { if (!sim.isActive) follow = false }
+    LaunchedEffect(follow, sim.current?.position) {
+        val p = sim.current?.position ?: return@LaunchedEffect
+        if (follow) flyTo(p)
+    }
+    LaunchedEffect(cameraState) {
+        snapshotFlow { cameraState.isCameraMoving && cameraState.moveReason == CameraMoveReason.GESTURE }.collect { if (it) follow = false }
+    }
+
+    // Preview: the whole thing in a few seconds.
+    var previewAt by remember(preview) { mutableDoubleStateOf(0.0) }
+    var previewPlays by remember(preview) { mutableStateOf(true) }
+    LaunchedEffect(preview, previewPlays) {
+        val p = preview ?: return@LaunchedEffect
+        if (previewPlays && previewAt >= p.totalS) previewAt = 0.0
+        while (previewPlays) {
+            delay(PREVIEW_FRAME_MS)
+            previewAt = (previewAt + p.totalS * PREVIEW_FRAME_MS / PREVIEW_MS).coerceAtMost(p.totalS)
+            if (previewAt >= p.totalS) previewPlays = false
+        }
+    }
+    val previewPoint = preview?.trajectory?.stateAt(previewAt)?.position
+
     LaunchedEffect(sim.finished) {
         if (sim.finished && sim.spec !is TrajectorySpec.Static) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
     }
@@ -241,6 +275,7 @@ fun MapScreen(
     fun tick() = haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     val currentOnClick by rememberUpdatedState { pos: Position, _: DpOffset ->
         val tapped = LatLon(pos.latitude, pos.longitude)
+        if (vm.preview.value != null || vm.byHand.value) return@rememberUpdatedState ClickResult.Consume // a slip of the finger
         // While something runs, nothing can be edited: a tap shows the speed on the route, or picks a place.
         if (vm.simulation.value.isActive) {
             inspect = inspectAt(tapped)
@@ -263,7 +298,7 @@ fun MapScreen(
             ClickResult.Consume
         } else if (vm.editor.state.value.mode != EditMode.Explore) {
             inspect = null
-            if (st.mode == EditMode.PointToPoint && st.lockA && st.lockB) vm.refuse("Start and end are fixed by the neighbouring steps")
+            if (st.mode == EditMode.PointToPoint && st.lockA && st.lockB) vm.refuse("The start and the end of this step are fixed by the steps around it")
             else {
                 vm.editor.onMapTap(tapped)
                 if (vm.editor.state.value != st) tick()
@@ -271,13 +306,14 @@ fun MapScreen(
             ClickResult.Consume
         } else {
             inspect = null
-            // Nothing is being edited: a tap picks a place ("Be here" / "Walk here"); another one lets it go.
+            // Nothing is being edited: a tap picks a place (its card says what one can do there); another one lets it go.
             if (!vm.timelineOnMap.value) vm.select(if (vm.selected.value == null) tapped else null)
             ClickResult.Consume
         }
     }
     val currentOnLongClick by rememberUpdatedState { pos: Position, _: DpOffset ->
         val p = LatLon(pos.latitude, pos.longitude)
+        if (vm.preview.value != null || vm.byHand.value) return@rememberUpdatedState ClickResult.Consume
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         if (vm.simulation.value.isActive) {
             vm.select(p)
@@ -320,7 +356,7 @@ fun MapScreen(
                     onDrag = { id, p -> id.drop(1).toIntOrNull()?.let { vm.timelines.moveFreePoint(it, p) } },
                     onTap = { id ->
                         val k = id.drop(1).toIntOrNull() ?: 0
-                        vm.showMessage("Point ${pointLabel(k)}: drag it to move it")
+                        vm.showMessage(I18n.f("Drag %s to move it", pointLabel(k)))
                     },
                 )
                 .mapHandlesDrag(
@@ -446,11 +482,13 @@ fun MapScreen(
             )
 
             // Path of the running simulation.
-            val playingJson = remember(sim.spec) {
+            val editedPlan = (planStatus as? PlanStatus.Ready)?.generated?.geometry
+            val playingJson = remember(sim.spec, editedPlan, indoor) {
                 lineJson(
                     when (val spec = sim.spec) {
-                        is TrajectorySpec.StraightLine -> listOf(spec.from, spec.to)
-                        is TrajectorySpec.Polyline -> spec.geometry.simplify(1.0).points
+                        // The route in the editor is already drawn, in its colours.
+                        is TrajectorySpec.Plan -> if (spec.geometry === editedPlan) emptyList() else spec.geometry.simplify(1.0).points
+                        is TrajectorySpec.Zone -> if (indoor) emptyList() else spec.zone.geometry.points
                         else -> emptyList()
                     },
                 )
@@ -517,6 +555,16 @@ fun MapScreen(
             val noisySource = rememberGeoJsonSource(GeoJsonData.JsonString(noisyJson))
             CircleLayer(id = "noise-points", source = noisySource, color = feature["color"].convertToColor(), radius = const(3.dp), opacity = const(0.7f))
 
+            val previewSource = rememberGeoJsonSource(GeoJsonData.JsonString(pointJson(previewPoint)))
+            CircleLayer(
+                id = "preview-point",
+                source = previewSource,
+                color = const(com.mockroute.app.ui.theme.AppColors.Blue),
+                radius = const(9.dp),
+                strokeColor = const(Color.White),
+                strokeWidth = const(3.dp),
+            )
+
             val mockSource = rememberGeoJsonSource(GeoJsonData.JsonString(pointJson(mockShown.value)))
             CircleLayer(
                 id = "mock-location",
@@ -538,13 +586,39 @@ fun MapScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.End,
         ) {
-            // While a trip step is open: only the ways to edit that step (an area has just one). Nothing can be
-            // edited while a simulation runs.
-            Reveal(!sim.isActive && (editingSegment == null || !indoor)) {
-                ModeToolbar(editor.mode, editor.snap, editingStep = editingSegment != null, onMode = vm::setEditMode, onTrace = vm::startTracing)
+            // Hidden while a trip step is open (its panel has what it needs), and while something runs (nothing can be edited).
+            val task = when {
+                showTimeline -> Task.Trip
+                indoor -> Task.Area
+                editing -> Task.Route
+                else -> Task.Place
+            }
+            var routeWay by rememberSaveable { mutableStateOf(EditMode.PointToPoint) }
+            LaunchedEffect(editor.mode) { if (task == Task.Route && editingSegment == null) routeWay = editor.mode }
+            Reveal(!sim.isActive && editingSegment == null && preview == null) {
+                TaskBar(task) { picked ->
+                    when (picked) {
+                        Task.Trip -> onOpenTimeline()
+                        Task.Place -> {
+                            vm.showTimelineOnMap(false)
+                            vm.setEditMode(EditMode.Explore)
+                        }
+                        Task.Route -> if (task != Task.Route) vm.setEditMode(routeWay)
+                        Task.Area -> if (task != Task.Area) vm.setEditMode(EditMode.Indoor)
+                    }
+                }
+            }
+            Reveal(task == Task.Place && editingSegment == null && preview == null && !byHand) {
+                Surface(onClick = { search(SearchFor.Show) }, shape = MaterialTheme.shapes.large, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.heightIn(min = 48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Search a place", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        PictureButton(R.drawable.ic_help, "How it works", tint = MaterialTheme.colorScheme.onSurfaceVariant, onClick = onOpenHelp)
+                    }
+                }
             }
             SmallFloatingActionButton(onClick = onOpenSettings) {
-                Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings")
+                Icon(painterResource(R.drawable.ic_settings), contentDescription = I18n.tr("Settings"))
             }
             // Tilt the map to see the buildings in 3-D (and back to flat).
             SmallFloatingActionButton(
@@ -557,19 +631,8 @@ fun MapScreen(
                         )
                     }
                 },
-                modifier = Modifier.semantics { contentDescription = "3D view" },
+                modifier = Modifier.semantics { contentDescription = I18n.tr("Buildings in 3D") },
             ) { androidx.compose.material3.Text("3D", style = MaterialTheme.typography.labelLarge) }
-            FloatingActionButton(
-                onClick = ::finishStep, // like "Done", if a step is open
-                modifier = Modifier.height(48.dp),
-                containerColor = com.mockroute.app.ui.theme.AppColors.Green,
-                contentColor = Color(0xFF00210F),
-            ) {
-                Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("⏱", style = MaterialTheme.typography.titleSmall)
-                    Text("Trip", style = MaterialTheme.typography.titleSmall)
-                }
-            }
             SmallFloatingActionButton(onClick = {
                 if (sim.isActive) {
                     // Don't read the location now: it would be our own mock. Show the stored real fix.
@@ -581,12 +644,19 @@ fun MapScreen(
                 if (capturing) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 } else {
-                    Icon(painterResource(R.drawable.ic_my_location), contentDescription = "My real location", tint = RealBlue)
+                    Icon(painterResource(R.drawable.ic_my_location), contentDescription = I18n.tr("My real location"), tint = RealBlue)
                 }
             }
             Reveal(sim.current != null) {
-                SmallFloatingActionButton(onClick = { sim.current?.let { flyTo(it.position) } }) {
-                    Icon(painterResource(R.drawable.ic_notification), contentDescription = "Mocked location", tint = MockRed)
+                // Lit up while the map follows the dot.
+                SmallFloatingActionButton(
+                    onClick = { follow = !follow },
+                    containerColor = if (follow) MockRed else FloatingActionButtonDefaults.containerColor,
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_notification), tint = if (follow) Color.White else MockRed,
+                        contentDescription = I18n.tr(if (follow) "Stop following the dot" else "Follow the dot"),
+                    )
                 }
             }
         }
@@ -607,40 +677,40 @@ fun MapScreen(
                     .padding(end = 6.dp, bottom = 2.dp),
             )
             // The phone isn't ready yet: say so before anything is tried in vain.
-            Reveal(needsSetup && !sim.isActive && editingSegment == null) {
-                Banner("The phone isn't set up yet: nothing can start.", MaterialTheme.colorScheme.tertiaryContainer) { Button(onClick = onOpenSetup) { Text("Set up") } }
+            Reveal(needsSetup && !sim.isActive && editingSegment == null && preview == null) {
+                Banner("One thing is missing before you can start.", MaterialTheme.colorScheme.tertiaryContainer) { Button(onClick = onOpenSetup) { Text("Set up") } }
             }
-            Reveal((timelinePlan as? TimelinePlanState.Planning)?.takeIf { !sim.isActive && editingSegment == null }) { p ->
-                Banner("${I18n.tr("Preparing step")} ${p.segment + 1} / ${p.of}…", MaterialTheme.colorScheme.secondaryContainer) {
+            Reveal(startPending != null && !sim.isActive) {
+                Banner("Getting the trip ready…", MaterialTheme.colorScheme.secondaryContainer) {
                     CircularProgressIndicator(Modifier.padding(6.dp).size(20.dp), strokeWidth = 2.dp)
                 }
             }
             Reveal(starting && !editing && selected == null) {
-                Banner("Starting: reading your real location first…", MaterialTheme.colorScheme.secondaryContainer) {
+                Banner("Starting…", MaterialTheme.colorScheme.secondaryContainer) {
                     CircularProgressIndicator(Modifier.padding(6.dp).size(20.dp), strokeWidth = 2.dp)
                 }
             }
-            Reveal(!editing && !showTimeline && !sim.isActive && selected == null && !starting && !needsSetup) {
-                Banner("Tap the map to be somewhere, or choose Route, Trace, Draw or Area above.", MaterialTheme.colorScheme.surface) {}
+            Reveal(!editing && !showTimeline && !sim.isActive && selected == null && !starting && !needsSetup && startPending == null && preview == null) {
+                Banner("Tap the map or search a place: be there at once, or go there.", MaterialTheme.colorScheme.surface) {}
             }
             Reveal(!online) {
                 Surface(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
-                    Text("Offline: showing saved map and routes only", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
+                    Text("No internet: only the maps and routes you already used", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
                 }
             }
             Reveal(resumable?.takeIf { !sim.isActive && !starting }) { r ->
                 Surface(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer, shadowElevation = 4.dp) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.Text(
-                            "“${r.name}” ${I18n.tr("was interrupted at")} ${(100 * r.elapsedS / r.totalS.coerceAtLeast(1.0)).toInt()} %",
+                            I18n.f("“%s” was cut off at %s %", r.name, (100 * r.elapsedS / r.totalS.coerceAtLeast(1.0)).toInt()),
                             style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = vm::dismissResume) { Text("Dismiss") }
-                        Button(onClick = vm::resumeTrip) { Text("Resume trip") }
+                        TextButton(onClick = vm::dismissResume) { Text("Forget it") }
+                        Button(onClick = vm::resumeTrip) { Text("Go on") }
                     }
                 }
             }
-            Reveal(editingSegment?.takeIf { !sim.isActive }) { k ->
+            Reveal(editingSegment?.takeIf { !sim.isActive && preview == null }) { k ->
                 val missing = vm.stepMissing(editor, zoneState)
                 Surface(
                     Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -650,7 +720,7 @@ fun MapScreen(
                 ) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("${I18n.tr("Editing step")} ${pointLabel(k)} → ${pointLabel(k + 1)}", style = MaterialTheme.typography.bodyMedium)
+                            Text(I18n.f("Step %s of the trip", stepName(k)), style = MaterialTheme.typography.bodyMedium)
                             // What's left to do before Done works.
                             Reveal(missing) { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
@@ -659,12 +729,16 @@ fun MapScreen(
                     }
                 }
             }
-            Reveal(showTimeline && editingSegment == null && !sim.isActive) {
-                Surface(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), shape = MaterialTheme.shapes.large, shadowElevation = 4.dp) {
-                    Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("“${timeline.name}”: ${I18n.tr("drag the first or last point to move it")}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { vm.showTimelineOnMap(false) }) { Text("Hide") }
-                        TextButton(onClick = onOpenTimeline) { Text("Open") }
+            Reveal(showTimeline && editingSegment == null && !sim.isActive && preview == null) {
+                Surface(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), shape = MaterialTheme.shapes.large, shadowElevation = 4.dp) {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val ready = (timelinePlan as? TimelinePlanState.Planned)?.plan?.takeUnless { it.isStaleFor(timeline) }
+                        androidx.compose.material3.Text(timeline.name + (ready?.let { " · ${fmtHmm(it.totalS)}" } ?: ""), style = MaterialTheme.typography.titleMedium)
+                        if (timeline.size == 0 || !timeline.isFixed(0) || !timeline.isFixed(timeline.size)) Hint("Drag the first or the last point to move it.")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onOpenTimeline, modifier = Modifier.weight(1f)) { Text("Steps") }
+                            if (ready?.playable == true) Button(onClick = { vm.playTimeline(0) }, busy = starting, modifier = Modifier.weight(1f)) { Text(startLabel(vm.leaveAtOrNull())) }
+                        }
                     }
                 }
             }
@@ -681,68 +755,45 @@ fun MapScreen(
                 }
             }
             if (active) MessageBar(vm) // covered: the screen on top shows it
-            Reveal(sim.takeIf { it.isActive }) { sim ->
+            Reveal(preview) { p ->
+                PreviewCard(p, previewAt, previewPlays, onSeek = {
+                    previewPlays = false
+                    previewAt = it
+                }, onPlay = { previewPlays = it }, onClose = vm::stopPreview)
+            }
+            Reveal(sim.takeIf { it.isActive && byHand }) { s ->
+                HandCard(s.current?.speedMps ?: 0.0, { cameraState.position.bearing }, onDone = vm::stopMovingByHand, onStop = vm::stop)
+            }
+            // One card at a time: a tapped place takes the room until it's closed.
+            Reveal(sim.takeIf { it.isActive && !byHand && selected == null }) { s ->
                 SimulationCard(
-                    status = sim.status,
-                    label = if (sim.finished && sim.spec !is TrajectorySpec.Static) "Arrived" else sim.spec?.label ?: "",
-                    speedKmh = Units.msToKmh(sim.current?.speedMps ?: 0.0),
-                    point = sim.current?.position,
-                    progress = progressOf(sim),
-                    moving = sim.spec !is TrajectorySpec.Static && !sim.finished,
-                    remainingM = when (val spec = sim.spec) {
-                        is TrajectorySpec.StraightLine -> sim.current?.let { GeoMath.haversineMeters(it.position, spec.to) }
-                        is TrajectorySpec.Polyline -> (spec.geometry.lengthM - sim.elapsedSeconds * spec.speedMps).coerceAtLeast(0.0)
-                        is TrajectorySpec.Plan -> (spec.plan.distanceM - spec.plan.stateAtTime(sim.elapsedSeconds).distanceM).coerceAtLeast(0.0)
-                        is TrajectorySpec.Zone -> (spec.zone.plan.distanceM - spec.zone.plan.stateAtTime(sim.elapsedSeconds).distanceM).coerceAtLeast(0.0)
-                        is TrajectorySpec.Timeline -> null
-                        else -> null
+                    s, settings?.arrival ?: Arrival.Stay,
+                    onPause = vm::pause, onResume = vm::resume, onStop = vm::stop, onGoNow = vm::goNow, onArrival = { vm.setArrival(it) },
+                    onByHand = { vm.moveByHand() },
+                    onGoogleMaps = { s.current?.let { if (!openInGoogleMaps(context, it.position, pin = false)) vm.showMessage("Google Maps isn't on this phone") } },
+                    onSkip = if (s.lap == 0 && (s.spec as? TrajectorySpec.Timeline)?.trajectory?.nextStart(s.elapsedSeconds) != null) vm::skipSegment else null,
+                )
+            }
+            Reveal(indoor && !sim.isActive && preview == null) {
+                ZoneSheet(vm, zoneState, zoneStatus, starting, inTrip = editingSegment != null, onOpenPlan = onOpenPlan)
+            }
+            Reveal(editor.takeIf { editing && !indoor && !sim.isActive && preview == null }) { editor ->
+                RouteSheet(vm, editor, planStatus, trafficStatus, starting, inTrip = editingSegment != null, onOpenPlan = onOpenPlan, onSearch = ::search)
+            }
+            Reveal(selected?.takeIf { (!editing || sim.isActive) && preview == null && !byHand }) { p ->
+                PlaceCard(
+                    p, selectedName, vm.places.savedAt(p, settings?.savedPlaces.orEmpty()),
+                    distanceM = (sim.exact?.position ?: real?.let { LatLon(it.lat, it.lon) })?.let { GeoMath.haversineMeters(it, p) },
+                    starting = starting, running = sim.isActive,
+                    onBeHere = { vm.simulateHere(p) },
+                    onGoThere = { vm.goThere(p, it) },
+                    onRoute = { vm.routeTo(p) },
+                    onTrip = {
+                        vm.addTripRouteTo(p)
+                        onOpenTimeline()
                     },
-                    onPause = vm::pause,
-                    onResume = vm::resume,
-                    onStop = vm::stop,
-                    onSkip = if ((sim.spec as? TrajectorySpec.Timeline)?.trajectory?.nextStart(sim.elapsedSeconds) != null) vm::skipSegment else null,
-                    timelineLabel = (sim.spec as? TrajectorySpec.Timeline)?.let { "${it.trajectory.labelAt(sim.elapsedSeconds)}" },
-                )
-            }
-            Reveal(indoor && !sim.isActive) {
-                ZoneSheet(vm, zoneState, zoneStatus, zoneLock, starting, inTrip = editingSegment != null, onOpenPlan = onOpenPlan)
-            }
-            Reveal(editor.takeIf { editing && !indoor && !sim.isActive }) { editor ->
-                SegmentSheet(
-                    state = editor,
-                    onProfile = vm::setProfile,
-                    onUndo = vm.editor::undo,
-                    onClear = vm::clearRoute,
-                    onPick = vm.editor::pickNext,
-                    onUseRealA = { vm.editor.useRealLocationAsA(vm.realLatLon()) },
-                    onStartAtReal = { vm.realLatLon()?.let(vm.editor::addWaypoint) },
-                    onRetry = vm.editor::refresh,
-                    plan = plan,
-                    onOpenPlan = onOpenPlan,
-                    planStatus = planStatus,
-                    starting = starting,
-                    inTrip = editingSegment != null,
-                    lockTime = lockTime,
-                    onReroll = vm.planner::reroll,
-                    onLockTime = vm.planner::setLockTime,
-                    onPlayPlan = vm::playPlan,
-                    trafficStatus = trafficStatus,
-                    departure = departure,
-                    requestsToday = vm.traffic.requestsToday(settings),
-                    onDeparture = vm.traffic::setDeparture,
-                    onRefetch = vm.traffic::refetchNow,
-                    trafficCacheInfo = vm.trafficCacheInfo(trafficStatus),
-                )
-            }
-            Reveal(selected?.takeIf { !editing || sim.isActive }) { p ->
-                PointSheet(
-                    point = p,
-                    distanceFromM = (sim.current?.position ?: real?.let { LatLon(it.lat, it.lon) })
-                        ?.let { GeoMath.haversineMeters(it, p) },
-                    onSimulate = { vm.simulateHere(p) },
-                    onWalk = { vm.walkStraightTo(p) },
+                    onSave = { vm.savePlace(it, p) }, onUnsave = vm::deletePlace, onMessage = vm::showMessage,
                     onClose = { vm.select(null) },
-                    starting = starting,
                 )
             }
         }
@@ -780,8 +831,7 @@ private fun inspectPlan(g: GeneratedPlan, tap: LatLon, thresholdM: Double): Plan
     if (off > thresholdM.coerceAtLeast(5.0)) return null
     val (t, v) = g.plan.timeAtDistance(along * g.plan.distanceM / g.geometry.lengthM)
     val text = String.format(
-        Locale.US, "%s from start · %.1f km/h · ETA +%s",
-        formatDistance(along), v * 3.6, fmtHmm(t),
+        Locale.US, "%s · %s · %s", formatDistance(along), UiUnits.speed(v), I18n.f("%s after the start", fmtHmm(t)),
     )
     return PlanInspection(g.geometry.pointAtDistance(along).position, text)
 }
@@ -809,61 +859,6 @@ internal fun EndpointLayers(id: String, point: LatLon?, label: String, color: Co
     )
 }
 
-@Composable
-private fun PointSheet(
-    point: LatLon,
-    distanceFromM: Double?,
-    onSimulate: () -> Unit,
-    onWalk: () -> Unit,
-    onClose: () -> Unit,
-    starting: Boolean = false,
-) {
-    // Nobody walks for more than the 6 h a route may take.
-    val tooFar = distanceFromM != null && distanceFromM / 1.4 > 6 * 3600
-    Card(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Selected point", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        String.format(Locale.US, "%.6f, %.6f", point.lat, point.lon),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    distanceFromM?.let {
-                        val walk = it / 1.4
-                        Text(
-                            "${formatDistance(it)} ${I18n.tr("away")} · " + if (tooFar) I18n.tr("too far to walk") else "${I18n.tr("walk")} ≈ ${Units.formatDuration(walk)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                TextButton(onClick = onClose) { Text("Close") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onSimulate, modifier = Modifier.weight(1f), busy = starting) { Text(if (starting) "Starting…" else "Be here") }
-                FilledTonalButton(onClick = onWalk, modifier = Modifier.weight(1f), enabled = !starting && !tooFar) { Text("Walk here") }
-            }
-        }
-    }
-}
-
-/** Share of the way done (0–1) and seconds left; null for staying in one place. */
-private fun progressOf(sim: com.mockroute.app.sim.SimulationState): Pair<Float, Double>? {
-    val total = when (val spec = sim.spec) {
-        is TrajectorySpec.Timeline -> spec.trajectory.durationSeconds
-        is TrajectorySpec.Plan -> spec.plan.totalTimeS
-        is TrajectorySpec.Zone -> spec.zone.durationSeconds
-        is TrajectorySpec.StraightLine -> GeoMath.haversineMeters(spec.from, spec.to) / 1.4
-        else -> return null
-    }
-    if (total <= 0) return null
-    return if (sim.finished) 1f to 0.0 else (sim.elapsedSeconds / total).toFloat().coerceIn(0f, 1f) to (total - sim.elapsedSeconds).coerceAtLeast(0.0)
-}
-
 /** Position that glides to each new value in 0.1 s instead of jumping (far away it does jump). Read it inside the map. */
 @Composable
 private fun rememberGlide(target: LatLon?): State<LatLon?> {
@@ -889,60 +884,6 @@ private fun Banner(text: String, color: Color, action: @Composable () -> Unit) {
     }
 }
 
-@Composable
-internal fun SimulationCard(
-    status: SimStatus,
-    label: String,
-    speedKmh: Double,
-    point: LatLon?,
-    /** False while standing in one place or after arriving: there's nothing to pause. */
-    moving: Boolean,
-    /** Share of the way done (0–1) and seconds left. */
-    progress: Pair<Float, Double>?,
-    remainingM: Double?,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onStop: () -> Unit,
-    onSkip: (() -> Unit)? = null,
-    timelineLabel: String? = null,
-) {
-    val paused = status == SimStatus.Paused
-    val container by animateColorAsState(
-        if (paused) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-        com.mockroute.app.ui.theme.AppMotion.spec(), label = "status",
-    )
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), shape = MaterialTheme.shapes.large, color = container, shadowElevation = 6.dp) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text((if (paused) "⏸ ${I18n.tr("Paused")} · " else "") + I18n.tr(label), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                if (moving && !paused) Text(UiUnits.speed(speedKmh / 3.6), style = MaterialTheme.typography.titleMedium)
-            }
-            val left = progress?.second?.takeIf { it > 0 }?.let { "${Units.formatDuration(it)} ${I18n.tr("left")}" }
-            val detail = when {
-                !moving && progress != null -> I18n.tr("You stay here until you tap Stop.")
-                !moving -> point?.let { String.format(Locale.US, "%.5f, %.5f", it.lat, it.lon) }
-                else -> listOfNotNull(timelineLabel, left, remainingM?.let(::formatDistance)).joinToString(" · ")
-            }
-            detail?.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            progress?.let { (done, _) ->
-                val shown by animateFloatAsState(done, com.mockroute.app.ui.theme.AppMotion.spec(), label = "progress")
-                LinearProgressIndicator(
-                    progress = { shown }, modifier = Modifier.fillMaxWidth(),
-                    color = LocalContentColor.current, trackColor = LocalContentColor.current.copy(alpha = 0.2f),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (moving) {
-                    if (paused) Button(onClick = onResume, modifier = Modifier.weight(1f)) { Text("Resume") }
-                    else OutlinedButton(onClick = onPause, modifier = Modifier.weight(1f)) { Text("Pause") }
-                    onSkip?.let { OutlinedButton(onClick = it, modifier = Modifier.weight(1f)) { Text("Next step") } }
-                }
-                Button(onClick = onStop, modifier = Modifier.weight(1f), danger = true) { Text("Stop") }
-            }
-        }
-    }
-}
-
 internal fun formatDistance(m: Double): String = UiUnits.distance(m)
 
 private fun pointLabel(k: Int): String = com.mockroute.core.timeline.Timeline.pointLabel(k)
@@ -962,5 +903,9 @@ private fun pointsJson(points: List<LatLon>): String =
     else """{"type":"FeatureCollection","features":[${
         points.joinToString(",") { """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[${it.lon},${it.lat}]}}""" }
     }]}"""
+
+/** A preview takes this long, whatever it shows. */
+private const val PREVIEW_MS = 15_000.0
+private const val PREVIEW_FRAME_MS = 50L
 
 private const val EMPTY_FC = """{"type":"FeatureCollection","features":[]}"""

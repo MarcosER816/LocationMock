@@ -82,7 +82,7 @@ class RoadController(
     private suspend fun parse(body: String, polygon: List<LatLon>, at: Long, fromCache: Boolean): RoadsStatus =
         withContext(Dispatchers.Default) {
             runCatching { RoadsStatus.Ready(Overpass.parse(body), polygon, at, fromCache) }
-                .getOrElse { RoadsStatus.Error("Couldn't read the Overpass answer: ${it.javaClass.simpleName}") }
+                .getOrElse { RoadsStatus.Error("The street server sent an answer the app doesn't understand.") }
         }
 
     /** Road graph for the current shape and profile (clipped from the cached ways); null if not available. */

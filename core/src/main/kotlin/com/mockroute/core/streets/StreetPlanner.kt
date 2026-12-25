@@ -89,7 +89,7 @@ object StreetPlanner {
         val na = g.insertNode(req.a)
         val nb = g.insertNode(req.b)
         val toB = g.dijkstra(nb, reverse = true).first
-        val dShort = toB[na].takeIf { it.isFinite() } ?: error("B not reachable from A on the road graph")
+        val dShort = toB[na].takeIf { it.isFinite() } ?: error("No street inside the shape joins the start and the end. Make the area larger.")
 
         val timeDist = st.time.distribution()
         val drawn = timeDist.sample(rng) // always drawn, so fixing the time keeps the same path
@@ -98,7 +98,7 @@ object StreetPlanner {
         val target = tSample.coerceIn(tLow, max(tLow, st.tMax))
         val vBar = st.speed.distribution().mean.coerceAtLeast(0.3)
 
-        val walk = req.profile == RoutingProfile.Walk
+        val walk = req.profile.onFoot
         val dwellDist = BoundedGamma.withMean(0.0, max(1.0, req.dwellMeanS * 6), 2.0, req.dwellMeanS.coerceAtLeast(0.5))
         // Node weights ∝ mixture density (tiny floor so far nodes are still possible).
         val dens = DoubleArray(g.nodeCount) { req.mixture.density(g.nodes[it].x, g.nodes[it].y) }

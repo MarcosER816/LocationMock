@@ -67,7 +67,7 @@ class ZoneEditor(initial: ZoneDefinition = ZoneDefinition()) {
     fun onMapTap(p: LatLon) {
         val s = _state.value
         when (s.tool) {
-            ZoneTool.Draw -> if (s.def.closed) onRefused?.invoke("The shape is closed. Drag a corner to change it, or tap Reopen to add more.") else {
+            ZoneTool.Draw -> if (s.def.closed) onRefused?.invoke("The shape is finished. Drag a corner to change it, or tap Add corners.") else {
                 // Ignore a tap on (≈ the same spot as) the previous corner: a double tap must not duplicate it.
                 val last = s.def.vertices.lastOrNull()
                 val tooClose = last != null && com.mockroute.core.geo.GeoMath.haversineMeters(last, p) < MIN_CORNER_SPACING_M
@@ -172,11 +172,11 @@ class ZoneEditor(initial: ZoneDefinition = ZoneDefinition()) {
         when (_state.value.problem) {
             null -> Unit
             Polygon2.Companion.Problem.TooFewVertices -> return "Add at least 3 corners first."
-            Polygon2.Companion.Problem.TooSmall -> return "The shape is too small (needs ≥ 4 m²)."
-            Polygon2.Companion.Problem.SelfIntersecting -> return "The outline crosses itself: drag a corner (or Undo) so the edges don't cross."
+            Polygon2.Companion.Problem.TooSmall -> return "The shape is too small."
+            Polygon2.Companion.Problem.SelfIntersecting -> return "The outline crosses itself: move a corner, or remove the last one."
         }
         fixedPointLeftOutside(_state.value.def.copy(closed = true))?.let {
-            return "Can't close yet: the area's $it point is outside this shape. Add or drag corners so the shape goes around it (the point may also sit on the edge)."
+            return if (it == "start") "Can't finish yet: the fixed start point is outside. Draw the shape around it." else "Can't finish yet: the fixed end point is outside. Draw the shape around it."
         }
         update { it.copy(closed = true) }
         // Re-snap A/B to the new outline; materialise the default hotspot so it can be edited.
@@ -223,7 +223,7 @@ class ZoneEditor(initial: ZoneDefinition = ZoneDefinition()) {
                 val moved = cur.copy(vertices = cur.vertices.toMutableList().also { it[i] = p })
                 // A closed street zone must keep its fixed start/end inside (or on the edge).
                 if (cur.closed) fixedPointLeftOutside(moved)?.let {
-                    onRefused?.invoke("Can't move that corner: the area's fixed $it point would be outside it.")
+                    onRefused?.invoke(if (it == "start") "Can't move that corner: the fixed start point would be outside." else "Can't move that corner: the fixed end point would be outside.")
                     return
                 }
                 update { moved }

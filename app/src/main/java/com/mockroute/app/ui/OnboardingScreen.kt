@@ -34,12 +34,12 @@ import com.mockroute.app.ui.theme.AppShapes
 private class Page(val emoji: String, val color: androidx.compose.ui.graphics.Color, val title: String, val body: String)
 
 private val PAGES = listOf(
-    Page("📍", AppColors.Blue, "Pretend to be somewhere else",
-        "MockRoute makes your phone report a location you choose: a point, a route along real streets, a walk inside a building or around a neighbourhood."),
-    Page("🚶", AppColors.Green, "It moves like a person",
-        "Speeds change along the way and with traffic, walkers wait at crossings during trips, and the position drifts slightly, as on a real phone."),
-    Page("⏱", AppColors.Purple, "Chain a whole day",
-        "Build a trip from steps (route, building, streets, pause). Each step starts where the last one ended. Other apps can detect mock locations: use it for testing and privacy only."),
+    Page("📍", AppColors.Blue, "Be somewhere else",
+        "MockRoute makes your phone say it is where you choose: tap the map or search a place, and you are there."),
+    Page("🚶", AppColors.Green, "Move like a person",
+        "Go along real streets on foot, by bike, by car or by bus. The speed changes on the way and with the usual traffic, as in real life."),
+    Page("⏱", AppColors.Purple, "Plan a whole day",
+        "A trip joins several steps: go to a place, stay a while, walk around, come back. Other apps can see that the location is simulated: use it only for testing and for your privacy."),
 )
 
 /** Three-screen introduction shown once, before the setup wizard. Pages slide in 0.1 s; Back returns to the previous one. */

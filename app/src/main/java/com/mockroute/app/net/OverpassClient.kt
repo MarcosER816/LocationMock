@@ -47,7 +47,7 @@ class OverpassClient(context: Context) {
     /** Network fetch (no cache read); stores the result in the cache. */
     suspend fun fetch(query: String, requestsToday: Int, onRequest: suspend () -> Unit): String {
         if (requestsToday >= DAILY_LIMIT) {
-            throw OverpassException("Street download limit reached ($DAILY_LIMIT today). Saved streets still work; try tomorrow.")
+            throw OverpassException("That's enough street downloads for today ($DAILY_LIMIT). Areas you already used still work.")
         }
         var lastError: OverpassException? = null
         for (endpoint in Overpass.ENDPOINTS) {
@@ -59,28 +59,28 @@ class OverpassClient(context: Context) {
                     when {
                         // The server gave up half-way (its answer still says 200): never keep that as "the streets".
                         code in 200..299 && body != null && Overpass.problem(body) != null -> {
-                            lastError = OverpassException("The street server couldn't finish. Try a smaller area, or tap Update streets later.")
+                            lastError = OverpassException("The street server couldn't finish. Try a smaller area, or try again later.")
                             break // try the next endpoint
                         }
                         code in 200..299 && body != null -> {
                             store(query, body)
                             return body
                         }
-                        code == 429 || code == 504 -> lastError = OverpassException("Overpass is busy (HTTP $code). Wait a minute and tap Update streets.")
-                        code == 400 -> throw OverpassException("Overpass rejected the query (HTTP 400). Try a simpler shape.")
+                        code == 429 || code == 504 -> lastError = OverpassException("The street server is busy. Wait a minute and try again.")
+                        code == 400 -> throw OverpassException("The street server doesn't understand this shape. Try a simpler one.")
                         else -> {
-                            lastError = OverpassException("Overpass error HTTP $code.")
+                            lastError = OverpassException("The street server doesn't work right now (error $code).")
                             break // try the next endpoint
                         }
                     }
                 } catch (e: IOException) {
                     Log.w(TAG, "Overpass $endpoint failed", e)
-                    lastError = OverpassException("Can't download the streets (offline?).", e)
+                    lastError = OverpassException("Can't download the streets: check the internet connection.", e)
                     break // next endpoint
                 }
             }
         }
-        throw lastError ?: OverpassException("Overpass failed.")
+        throw lastError ?: OverpassException("The street server doesn't work right now.")
     }
 
     private suspend fun post(endpoint: String, query: String): Pair<Int, String?> = withContext(Dispatchers.IO) {

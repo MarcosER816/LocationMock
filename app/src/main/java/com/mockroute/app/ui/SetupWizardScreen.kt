@@ -79,7 +79,7 @@ fun SetupWizardScreen(vm: MainViewModel, onDone: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Set up MockRoute", style = MaterialTheme.typography.headlineMedium)
+            Text("Get the phone ready", style = MaterialTheme.typography.headlineMedium)
             Text(
                 if (status.requiredOk) "Ready: everything needed is done."
                 else "Do the ones marked “!”, from top to bottom. Each one turns green by itself when you come back.",
@@ -89,9 +89,9 @@ fun SetupWizardScreen(vm: MainViewModel, onDone: () -> Unit) {
 
             StepCard(
                 number = 1,
-                title = "Developer options",
+                title = "Switch on Developer options",
                 state = if (status.developerOptions) Check.Ok else Check.Missing,
-                body = "Settings → About phone → tap \"OS version\" 7 times until \"You are now a developer\".",
+                body = "Open About phone and tap “OS version” 7 times, until it says you are a developer.",
             ) {
                 if (!status.developerOptions) {
                     Button(onClick = { SetupIntents.openAboutPhone(context) }) { Text("Open About phone") }
@@ -101,9 +101,9 @@ fun SetupWizardScreen(vm: MainViewModel, onDone: () -> Unit) {
 
             StepCard(
                 number = 2,
-                title = "Select MockRoute as mock location app",
+                title = "Choose MockRoute",
                 state = if (status.mockAppSelected) Check.Ok else Check.Missing,
-                body = "Settings → Additional settings → Developer options → Select mock location app → MockRoute",
+                body = "In Developer options, tap “Select mock location app” and choose MockRoute.",
             ) {
                 // Pointless until the developer options exist (step 1).
                 if (!status.mockAppSelected) Button(onClick = { SetupIntents.openDeveloperOptions(context) }, enabled = status.developerOptions) { Text("Open Developer options") }
@@ -111,11 +111,10 @@ fun SetupWizardScreen(vm: MainViewModel, onDone: () -> Unit) {
 
             StepCard(
                 number = 3,
-                title = "Location & notification permissions",
+                title = "Allow location and notifications",
                 state = if (status.locationPermission && status.notificationPermission) Check.Ok else Check.Missing,
-                body = "Location: MockRoute reads your REAL position before simulating, so routes start where you are. " +
-                    "Choose \"Precise\" and \"While using the app\".\n" +
-                    "Notifications: the ongoing notification shows the simulation and has Pause / Stop buttons.",
+                body = "Location: so that routes start where you really are. Choose “Precise” and “While using the app”.\n" +
+                    "Notifications: to pause and stop without opening the app.",
             ) {
                 if (!status.locationPermission) {
                     if (locationPermanentlyDenied) {
@@ -132,18 +131,15 @@ fun SetupWizardScreen(vm: MainViewModel, onDone: () -> Unit) {
 
             StepCard(
                 number = 4,
-                title = "Battery & background (HyperOS)",
+                title = "Let it run with the screen off",
                 state = if (status.batteryUnrestricted) Check.Ok else Check.Missing,
-                body = "So HyperOS doesn't kill the simulation:\n" +
-                    "• Allow \"ignore battery optimizations\" (button below).\n" +
-                    "• App info → Autostart: ON.\n" +
-                    "• App info → Battery saver (\"Power\") → No restrictions.\n" +
-                    "• Open Recents and lock MockRoute (long-press or pull down the card → lock).\n" +
-                    "• Avoid Ultra battery saver while simulating.",
+                body = "1. Tap “Don't save battery here” and accept.\n" +
+                    "2. In the app info: Autostart on, and Battery saver on “No restrictions”.\n" +
+                    "3. In the recent apps, hold MockRoute and tap the padlock.",
             ) {
                 if (!status.batteryUnrestricted) {
                     Button(onClick = { SetupIntents.requestIgnoreBatteryOptimizations(context) }) {
-                        Text("Ignore battery optimizations")
+                        Text("Don't save battery here")
                     }
                 }
                 OutlinedButton(onClick = { SetupIntents.openAppDetails(context) }) { Text("Open app info") }
@@ -151,17 +147,16 @@ fun SetupWizardScreen(vm: MainViewModel, onDone: () -> Unit) {
 
             StepCard(
                 number = 5,
-                title = "Tip: position flickers back to the real one?",
+                title = "Only if the location jumps back to the real one",
                 state = Check.Info,
-                body = "Turn off Wi-Fi scanning and Bluetooth scanning (Location → Location services) and " +
-                    "Google Location Accuracy. Otherwise Google services may mix real fixes in.",
+                body = "In Location, Location services: switch off Wi-Fi scanning, Bluetooth scanning and Google Location Accuracy.",
             ) {
                 OutlinedButton(onClick = { SetupIntents.openLocationSettings(context) }) { Text("Open Location settings") }
             }
 
             StepCard(
                 number = 6,
-                title = "Mock locations are detectable",
+                title = "Other apps can notice",
                 state = if (status.disclaimerAccepted) Check.Ok else Check.Missing,
                 body = DISCLAIMER_TEXT,
             ) {
@@ -172,7 +167,7 @@ fun SetupWizardScreen(vm: MainViewModel, onDone: () -> Unit) {
 
             Spacer(Modifier.height(4.dp))
             Button(onClick = onDone, enabled = status.requiredOk, modifier = Modifier.fillMaxWidth()) {
-                Text(if (status.allOk) "All set — open the map" else "Continue to map")
+                Text(if (status.allOk) "All set: open the map" else "Continue to map")
             }
             if (!status.requiredOk) {
                 TextButton(onClick = onDone, modifier = Modifier.align(Alignment.CenterHorizontally)) {
@@ -204,6 +199,7 @@ private fun StepCard(
         colors = CardDefaults.cardColors(
             containerColor = if (state == Check.Ok) MaterialTheme.colorScheme.surfaceContainerLow
             else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -218,7 +214,7 @@ private fun StepCard(
                     )
                 }
                 Text(
-                    "$number. $title",
+                    "$number. ${I18n.tr(title)}",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(start = 12.dp),
                 )

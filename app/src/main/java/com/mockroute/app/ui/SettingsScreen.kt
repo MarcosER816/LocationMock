@@ -2,219 +2,223 @@ package com.mockroute.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import com.mockroute.app.net.RoutingChoice
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mockroute.app.BuildConfig
+import com.mockroute.app.data.AppSettings
+import com.mockroute.app.data.Arrival
 import com.mockroute.app.map.TileStyle
+import com.mockroute.app.net.RoutingChoice
+import com.mockroute.app.setup.SetupIntents
+import com.mockroute.core.noise.Environment
+import com.mockroute.core.noise.NoisePreset
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** What one may want to change is above; what almost nobody needs is under Advanced. */
 @Composable
-private fun GeneralSettings(vm: MainViewModel) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onCheckSetup: () -> Unit, onHelp: () -> Unit = {}) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val s = settings ?: return
-    @Composable
-    fun choice(title: String, options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.forEach { (id, label) ->
-                androidx.compose.material3.FilterChip(selected = current == id, onClick = { onPick(id) }, label = { Text(label) })
+    Scaffold { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            ScreenTitle("Settings", null, "Done", onBack)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onHelp, modifier = Modifier.weight(1f)) { Text("How it works") }
+                OutlinedButton(onClick = onCheckSetup, modifier = Modifier.weight(1f)) { Text("Check setup") }
+            }
+
+            Section("General") {
+                Question("Language")
+                Choices(listOf("system" to "Like the phone", "en" to "English", "es" to "Español"), s.language) { vm.setLanguage(it) }
+                Question("Units")
+                Choices(listOf(false to "km/h, metres", true to "mph, feet"), s.imperialUnits) { vm.setImperial(it) }
+                Question("Map")
+                Choices(listOf("dark" to "Dark", "light" to "Light"), s.mapStyle) { vm.setMapStyle(it) }
+            }
+
+            Section("While it runs") {
+                Question("At the end of a route, area or trip")
+                Choices(Arrival.entries.map { it to it.label }, s.arrival) { vm.setArrival(it) }
+                Hint(arrivalHint(s.arrival))
+                SwitchRow("Keep the screen on", s.keepScreenOn, "Only while the app is open and something runs.", onChange = { vm.setKeepScreenOn(it) })
+                SwitchRow("Vibrate on taps and arrivals", s.vibration, onChange = { vm.setVibration(it) })
+            }
+
+            Section("GPS signal", "No phone knows its place exactly. This makes the simulated one look just as real.") {
+                Choices(listOf(NoisePreset.Off, NoisePreset.Light, NoisePreset.Realistic, NoisePreset.Heavy).map { it to noiseLabel(it) }, s.noise.preset) { p -> vm.setNoise { it.copy(preset = p) } }
+                Hint(
+                    when (s.noise.preset) {
+                        NoisePreset.Off -> "The exact point, always. No real phone does that."
+                        NoisePreset.Light -> "Drifts slowly, within half a metre."
+                        NoisePreset.Realistic -> "Drifts slowly, within a metre, as Google Maps shows a real phone."
+                        NoisePreset.Heavy -> "Bad signal: several metres off, with jumps and gaps."
+                    },
+                )
+                Hint("Changes apply from the next start.")
+            }
+
+            Section("Routes and traffic", "Free keys let the app follow real streets and know the traffic. They're saved as you type, only on this phone.") {
+                KeyField("OpenRouteService key", s.orsApiKey, "Routes along the streets. Get it at openrouteservice.org", vm::setOrsKey)
+                KeyField("TomTom key", s.tomTomApiKey, "Usual traffic, for cars and buses. Get it at developer.tomtom.com", vm::setTomTomKey)
+                val test by vm.routingTest.collectAsStateWithLifecycle()
+                OutlinedButton(onClick = { vm.testRouting() }, enabled = test != "Testing…") { Text("Test the routes") }
+                test?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            }
+
+            Section("Running in the background") { BackgroundSection(vm) }
+
+            Expander("Advanced", "For special cases. Everything works without touching this.") { AdvancedSettings(vm, s) }
+
+            Section("About") {
+                Text("MockRoute ${BuildConfig.VERSION_NAME} (build ${BuildConfig.CI_RUN}, ${BuildConfig.GIT_SHA})", style = MaterialTheme.typography.bodyMedium)
+                Hint("Map: ${TileStyle.ATTRIBUTION}")
+                Hint(DISCLAIMER_TEXT)
             }
         }
     }
-    choice("Language", listOf("system" to "System", "en" to "English", "es" to "Español"), s.language, vm::setLanguage)
-    choice("Units", listOf("metric" to "Metric (km/h, m)", "imperial" to "Imperial (mph, ft)"), if (s.imperialUnits) "imperial" else "metric") { vm.setImperial(it == "imperial") }
-    choice("Map style", listOf("dark" to "Dark", "light" to "Light"), s.mapStyle, vm::setMapStyle)
 }
 
-/** Background reliability: a 10-minute throttling test, and the Xiaomi / HyperOS checklist. */
 @Composable
-private fun BackgroundSection(vm: MainViewModel) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+private fun Question(text: String) = Text(text, style = MaterialTheme.typography.titleSmall)
+
+internal fun arrivalHint(a: Arrival): String = when (a) {
+    Arrival.Stay -> "The phone stays at the last point until you tap Stop."
+    Arrival.Repeat -> "It goes back the same way and starts again, over and over. A round trip just goes round."
+    Arrival.Stop -> "The phone gets its real location back by itself."
+}
+
+internal fun noiseLabel(p: NoisePreset): String = when (p) {
+    NoisePreset.Off -> "Perfect"
+    NoisePreset.Light -> "Very good"
+    NoisePreset.Realistic -> "Normal"
+    NoisePreset.Heavy -> "Bad"
+}
+
+/** Keeps running with the screen off? A 10-minute test, and what Xiaomi phones need. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColumnScope.BackgroundSection(vm: MainViewModel) {
+    val context = LocalContext.current
     val result by vm.backgroundTest.collectAsStateWithLifecycle()
     val stats by vm.tickStats.collectAsStateWithLifecycle()
     val sim by vm.simulation.collectAsStateWithLifecycle()
-    Text("Background test", style = MaterialTheme.typography.titleMedium)
-    Text(
-        "Checks that the phone lets MockRoute keep running with the screen off. It simulates standing at your real " +
-            "location for 10 minutes and measures the gaps between updates (there should be one every second).",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    Button(onClick = vm::runBackgroundTest, enabled = !sim.isActive) { Text("Run 10-minute test") }
+    Hint("Some phones stop apps when the screen is off. This test stays at your real location for 10 minutes and checks that it never stops.")
+    OutlinedButton(onClick = vm::runBackgroundTest, enabled = !sim.isActive) { Text("Run the 10-minute test") }
     result?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (it.startsWith("PASS")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary) }
-    if (stats.ticks > 0) {
-        Text(
-            String.format(Locale.US, "Last run: %d updates, longest gap %.1f s, %d late", stats.ticks, stats.maxGapMs / 1000.0, stats.lateTicks),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    if (com.mockroute.app.setup.SetupIntents.isXiaomi()) {
-        Text("Xiaomi / HyperOS helper", style = MaterialTheme.typography.titleSmall)
-        Text(
-            "1. Autostart: ON.\n2. Battery saver (“Power”) → No restrictions.\n3. Recents → lock MockRoute (padlock).\n" +
-                "4. Don't use Ultra battery saver while simulating.\n5. Check these again after every HyperOS update: updates can reset them.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { com.mockroute.app.setup.SetupIntents.openAutostart(context) }) { Text("Open Autostart") }
-            OutlinedButton(onClick = { com.mockroute.app.setup.SetupIntents.openAppDetails(context) }) { Text("Open app info") }
+    if (stats.ticks > 0) Hint(
+        if (stats.lateTicks == 0) I18n.f("Last run: %s updates, none late.", stats.ticks)
+        else I18n.f("Last run: %s updates, %s late; the longest gap was %s s.", stats.ticks, stats.lateTicks, String.format(Locale.US, "%.1f", stats.maxGapMs / 1000.0)),
+    )
+    if (SetupIntents.isXiaomi()) {
+        Text("On Xiaomi phones", style = MaterialTheme.typography.titleSmall)
+        Hint("1. Autostart: on.")
+        Hint("2. Battery saver: No restrictions.")
+        Hint("3. In the recent apps, hold MockRoute and tap the padlock.")
+        Hint("System updates can switch these off again.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { SetupIntents.openAutostart(context) }) { Text("Open Autostart") }
+            OutlinedButton(onClick = { SetupIntents.openAppDetails(context) }) { Text("Open battery settings") }
         }
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun NoiseSettingsSection(vm: MainViewModel) {
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    val n = settings?.noise ?: return
-    Text("GPS noise", style = MaterialTheme.typography.titleMedium)
-    Text(
-        "Realistic: the dot drifts slowly and stays within a metre of the true path, as Google Maps shows a real phone. " +
-            "Light: half of that. Heavy: a bad signal, with errors of several metres, jumps and gaps. Applies from the next Start.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        com.mockroute.core.noise.NoisePreset.entries.forEach { p ->
-            androidx.compose.material3.FilterChip(selected = n.preset == p, onClick = { vm.setNoise { it.copy(preset = p) } }, label = {
-                // "Light" is also a map style, with another word in Spanish.
-                Text(if (p == com.mockroute.core.noise.NoisePreset.Light && I18n.spanish) "Light noise" else p.label)
-            })
-        }
+private fun ColumnScope.AdvancedSettings(vm: MainViewModel, s: AppSettings) {
+    val sim by vm.simulation.collectAsStateWithLifecycle()
+    Section("Google apps") {
+        SwitchRow(
+            "Also tell Google's location service", vm.gmsAvailable && (s.gmsMockLayer ?: true),
+            if (vm.gmsAvailable) "Google Maps and most apps ask it. Leave this on. Applies from the next start." else "This phone has no Google Play services.",
+            enabled = vm.gmsAvailable && !sim.isActive, onChange = { vm.setGmsLayer(it) },
+        )
     }
-    if (n.enabled) {
-        com.mockroute.core.noise.Environment.entries.forEach { env ->
+    val n = s.noise
+    if (n.enabled) Section("GPS signal in each place") {
+        Environment.entries.forEach { env ->
             val scale = when (env) {
-                com.mockroute.core.noise.Environment.OpenSky -> n.openSkyScale
-                com.mockroute.core.noise.Environment.Urban -> n.urbanScale
-                com.mockroute.core.noise.Environment.Indoor -> n.indoorScale
+                Environment.OpenSky -> n.openSkyScale
+                Environment.Urban -> n.urbanScale
+                Environment.Indoor -> n.indoorScale
             }
-            val p = n.params(env)
-            Text(
-                String.format(Locale.US, "%s: ×%.2f → at most %.1f m off, accuracy circle ≈ %.0f m", env.label, scale, p.maxErrorM, p.accuracyM),
-                style = MaterialTheme.typography.bodySmall,
-            )
-            androidx.compose.material3.Slider(
+            Text(environmentLabel(env), style = MaterialTheme.typography.titleSmall)
+            Hint(I18n.f("At most %s off", String.format(Locale.US, "%.1f m", n.params(env).maxErrorM)))
+            Slider(
                 value = scale.toFloat(),
                 onValueChange = { v ->
-                    val x = (Math.round(v * 20) / 20.0)
+                    val x = Math.round(v * 20) / 20.0
                     vm.setNoise {
                         when (env) {
-                            com.mockroute.core.noise.Environment.OpenSky -> it.copy(openSkyScale = x)
-                            com.mockroute.core.noise.Environment.Urban -> it.copy(urbanScale = x)
-                            com.mockroute.core.noise.Environment.Indoor -> it.copy(indoorScale = x)
+                            Environment.OpenSky -> it.copy(openSkyScale = x)
+                            Environment.Urban -> it.copy(urbanScale = x)
+                            Environment.Indoor -> it.copy(indoorScale = x)
                         }
                     }
                 },
                 valueRange = 0.25f..3f,
+                modifier = Modifier.semantics { contentDescription = I18n.tr(environmentLabel(env)) },
             )
         }
-        var seedText by rememberSaveable { mutableStateOf(if (n.seed == 0L) "" else n.seed.toString()) }
-        OutlinedTextField(
-            value = seedText,
-            onValueChange = { t ->
-                seedText = t.filter { it.isDigit() }.take(15)
-                vm.setNoise { it.copy(seed = seedText.toLongOrNull() ?: 0L) }
-            },
-            label = { Text("Seed (empty = different every run)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+        SwitchRow(
+            "Show the reported points on the map", n.debugOverlay, "Thin line: the true path. Purple: what the phone reports. Red: jumps.",
+            onChange = { on -> vm.setNoise { it.copy(debugOverlay = on) } },
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Debug overlay", style = MaterialTheme.typography.bodyMedium)
-                Text("Show the true path (thin line), the reported points (purple; red = jump) and the accuracy circle (blue) on the map", style = MaterialTheme.typography.bodySmall)
-            }
-            Switch(checked = n.debugOverlay, onCheckedChange = { on -> vm.setNoise { it.copy(debugOverlay = on) } })
-        }
+    }
+    Section("Route service") {
+        val choice = RoutingChoice.fromId(s.routingProvider)
+        Choices(RoutingChoice.entries.map { it to it.label }, choice) { vm.setRoutingProvider(it.id) }
+        KeyField("GraphHopper key", s.graphHopperApiKey, "Only if you choose GraphHopper. Get it at graphhopper.com", vm::setGraphHopperKey)
+        Hint("Free limits a day: OpenRouteService about 2,000 routes, GraphHopper 500, TomTom 2,500 questions. Routes are kept for 30 days and traffic for 7, so the same one isn't asked twice.")
+        Hint(I18n.f("Today: %s traffic questions", vm.traffic.requestsToday(s)) + " · " + I18n.f("%s street downloads", vm.overpassRequestsToday(s)))
+        OutlinedButton(onClick = { vm.clearRouteCache() }) { Text(I18n.f("Forget the saved routes (%s)", vm.routeCache.entryCount())) }
+    }
+    Section("Last real location") {
+        val real = s.lastRealLocation
+        Text(
+            if (real == null) "Not known yet." else String.format(Locale.US, "%.6f, %.6f (±%.0f m)", real.lat, real.lon, real.accuracyM),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        real?.let { Hint(DateFormat.getDateTimeInstance().format(Date(it.timeMillis))) }
     }
 }
 
-@Composable
-private fun RoutingSettings(vm: MainViewModel) {
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    val s = settings ?: return
-    val choice = RoutingChoice.fromId(s.routingProvider)
-    Text("Routing", style = MaterialTheme.typography.titleMedium)
-    Column(Modifier.selectableGroup()) {
-        RoutingChoice.entries.forEach { c ->
-            Row(
-                Modifier.fillMaxWidth().selectable(selected = c == choice, onClick = { vm.setRoutingProvider(c.id) }, role = Role.RadioButton),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = c == choice, onClick = null)
-                Text(c.label, Modifier.padding(start = 8.dp))
-            }
-        }
-    }
-    KeyField(
-        label = "OpenRouteService API key (optional)",
-        initial = s.orsApiKey,
-        status = vm.keyStatus(s.orsApiKey),
-        onChange = vm::setOrsKey,
-    )
-    KeyField(
-        label = "GraphHopper API key (optional)",
-        initial = s.graphHopperApiKey,
-        status = vm.keyStatus(s.graphHopperApiKey),
-        onChange = vm::setGraphHopperKey,
-    )
-    Text("Traffic (Car/Bus)", style = MaterialTheme.typography.titleMedium)
-    KeyField(
-        label = "TomTom API key (traffic)",
-        initial = s.tomTomApiKey,
-        status = vm.keyStatus(s.tomTomApiKey),
-        onChange = vm::setTomTomKey,
-    )
-    Text(
-        "TomTom free tier: 2,500 requests/day (shared by all TomTom APIs). One traffic analysis uses ≤ 12 and is " +
-            "cached 7 days per weekday + 15-min slot. Get a key at developer.tomtom.com. Google Routes: not used yet.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    val test by vm.routingTest.collectAsStateWithLifecycle()
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = vm::testRouting, enabled = test != "Testing…") { Text("Test routing") }
-        test?.let { Text(it, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodySmall) }
-    }
-    Text(
-        "OpenRouteService (HeiGIT, api.heigit.org): free key at openrouteservice.org — ~2,000 directions/day, " +
-            "40/min. GraphHopper free: 500 credits/day, non-commercial. Keys are stored only on this phone. Without a key MockRoute draws straight lines. " +
-            "Routes are cached on the phone for 30 days.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    OutlinedButton(onClick = vm::clearRouteCache) { Text("Clear route cache (${vm.routeCache.entryCount()})") }
+internal fun environmentLabel(e: Environment): String = when (e) {
+    Environment.OpenSky -> "Outdoors"
+    Environment.Urban -> "City"
+    Environment.Indoor -> "Indoors"
 }
 
 /** Saved on the phone as you type (no Save button to forget). Keys never leave the device except to the provider. */
 @Composable
-private fun KeyField(label: String, initial: String, status: String, onChange: (String) -> Unit) {
+private fun KeyField(label: String, initial: String, use: String, onChange: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf(initial) }
     var visible by rememberSaveable { mutableStateOf(false) }
     OutlinedTextField(
@@ -226,78 +230,8 @@ private fun KeyField(label: String, initial: String, status: String, onChange: (
         label = { Text(label) },
         singleLine = true,
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-        supportingText = { Text(status) },
+        supportingText = { Text(if (text.isBlank()) use else "✓ Saved on this phone") },
         trailingIcon = { TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide" else "Show") } },
         modifier = Modifier.fillMaxWidth(),
     )
-}
-
-@Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onCheckSetup: () -> Unit) {
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    val sim by vm.simulation.collectAsStateWithLifecycle()
-
-    Scaffold { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = onBack) { Text("Back") }
-            }
-
-            Button(onClick = onCheckSetup, modifier = Modifier.fillMaxWidth()) { Text("Check setup") }
-
-            HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Google Play services mock layer", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        if (vm.gmsAvailable) {
-                            "Also feeds the simulated fix into Google's fused location (used by Google Maps and most apps). " +
-                                "Takes effect on the next start."
-                        } else {
-                            "Google Play services not available on this device."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Switch(
-                    checked = vm.gmsAvailable && (settings?.gmsMockLayer ?: true),
-                    enabled = vm.gmsAvailable && !sim.isActive,
-                    onCheckedChange = { vm.setGmsLayer(it) },
-                )
-            }
-
-            HorizontalDivider()
-            GeneralSettings(vm)
-
-            HorizontalDivider()
-            BackgroundSection(vm)
-
-            HorizontalDivider()
-            NoiseSettingsSection(vm)
-
-            HorizontalDivider()
-            RoutingSettings(vm)
-
-            HorizontalDivider()
-            Text("Last real location", style = MaterialTheme.typography.titleMedium)
-            val real = settings?.lastRealLocation
-            Text(
-                if (real == null) "Not captured yet."
-                else String.format(Locale.US, "%.6f, %.6f (±%.0f m)\n", real.lat, real.lon, real.accuracyM) +
-                    DateFormat.getDateTimeInstance().format(Date(real.timeMillis)),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-
-            HorizontalDivider()
-            Text("About", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "MockRoute ${BuildConfig.VERSION_NAME} (build ${BuildConfig.CI_RUN}, ${BuildConfig.GIT_SHA})\nMap: ${TileStyle.ATTRIBUTION}\n\n$DISCLAIMER_TEXT",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
 }

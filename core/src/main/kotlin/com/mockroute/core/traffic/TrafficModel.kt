@@ -83,14 +83,14 @@ interface TrafficProvider {
 
 /** Traffic failures with user-facing messages (the automatic time then comes from the route provider). */
 sealed class TrafficException(val userMessage: String, cause: Throwable? = null) : Exception(userMessage, cause) {
-    class MissingKey(p: String) : TrafficException("Traffic needs a $p API key (Settings → Traffic (Car/Bus)). Without it, the time comes from the route provider.")
-    class Unauthorized(p: String) : TrafficException("$p rejected the API key. Check it in Settings → Traffic (Car/Bus).")
-    class QuotaExceeded(p: String) : TrafficException("$p daily quota used up (or rate limited). Until then, the time comes from the route provider.")
-    class NoRoute(p: String, detail: String?) : TrafficException("$p couldn't follow this route${detail?.let { ": $it" } ?: ""}.")
+    class MissingKey(p: String) : TrafficException("Without traffic. Add a free $p key in Settings to take it into account.")
+    class Unauthorized(p: String) : TrafficException("$p doesn't accept the key. Check it in Settings.")
+    class QuotaExceeded(p: String) : TrafficException("Today's free traffic questions are used up: without traffic until tomorrow.")
+    class NoRoute(p: String, detail: String?) : TrafficException("$p couldn't follow this route: without traffic.")
 
     /** TomTom couldn't rebuild OUR path from supporting points (CANNOT_RESTORE_BASEROUTE / MAP_MATCHING_FAILURE). */
-    class RestoreFailed(p: String, detail: String?) : TrafficException("$p couldn't follow the traced path${detail?.let { ": $it" } ?: ""}.")
-    class Network(p: String, cause: Throwable?) : TrafficException("Can't reach $p (offline?).", cause)
-    class Http(p: String, val code: Int, detail: String?) : TrafficException("$p error $code${detail?.let { ": $it" } ?: ""}")
-    class Parse(p: String, cause: Throwable?) : TrafficException("Unexpected response from $p.", cause)
+    class RestoreFailed(p: String, detail: String?) : TrafficException("$p couldn't follow this route: without traffic.")
+    class Network(p: String, cause: Throwable?) : TrafficException("Can't reach $p: check the internet connection.", cause)
+    class Http(p: String, val code: Int, detail: String?) : TrafficException("$p doesn't work right now (error $code).")
+    class Parse(p: String, cause: Throwable?) : TrafficException("$p sent an answer the app doesn't understand.", cause)
 }

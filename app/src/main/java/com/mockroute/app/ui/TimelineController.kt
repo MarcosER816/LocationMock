@@ -116,20 +116,19 @@ class TimelineController(
     /** Editor result: fixed points stay where they are. */
     fun replaceKeepingFixed(i: Int, s: Segment) = edit { it.replaceKeepingFixed(i, s) }
 
-    /** Stage 9: cycle the step's reception environment: Auto → Open sky → Urban → Indoor → Auto. */
-    fun cycleEnvironment(i: Int) = edit { t ->
-        val s = t.segments.getOrNull(i) ?: return@edit t
-        val all = com.mockroute.core.noise.Environment.entries
-        val next = when (val e = s.environment) {
-            null -> all.first()
-            all.last() -> null
-            else -> all[e.ordinal + 1]
-        }
-        t.replaceKeepingFixed(i, s.withEnvironment(next))
+    /** GPS reception and altitude of step [i]; null = automatic (indoors for buildings, the real location's altitude). */
+    fun setOptions(i: Int, reception: com.mockroute.core.noise.Environment?, altitudeM: Double?) = edit { t ->
+        t.segments.getOrNull(i)?.let { t.replaceKeepingFixed(i, it.withEnvironment(reception).withAltitude(altitudeM)) } ?: t
     }
 
-    /** Base altitude of step [i] (null = automatic: the real location's altitude). */
-    fun setAltitude(i: Int, a: Double?) = edit { t -> t.segments.getOrNull(i)?.let { t.replaceKeepingFixed(i, it.withAltitude(a)) } ?: t }
+    /** A finished route step from the end of the trip to [p]. False if the trip already ends there. */
+    fun addRouteTo(p: LatLon): Boolean {
+        val from = _timeline.value.let { it.boundary(it.size) }
+        if (com.mockroute.core.geo.GeoMath.haversineMeters(from, p) < 5) return false
+        add(SegmentKind.Route)
+        edit { t -> t.replaceKeepingFixed(t.size - 1, t.segments.last().withEnd(p)) }
+        return true
+    }
 
     /** Back to data-driven speed & time for step [i]. */
     fun resetToAuto(i: Int) = edit { t ->
@@ -156,13 +155,28 @@ class TimelineController(
 
     /** First A = the real location (captured before any mocking). Returns why it can't be, or null when done. */
     fun anchorToRealLocation(): String? {
-        if (_timeline.value.isFixed(0)) return "A is fixed: the first step is a pause at that point. Delete the steps to change it."
-        val p = realLocation() ?: return "Real location unknown — tap the location button on the map first"
+        if (_timeline.value.isFixed(0)) return "A is fixed: the trip starts by staying there."
+        val p = realLocation() ?: return "Your location isn't known yet: tap the location button on the map first"
         edit { it.setAnchor(p, isRealLocation = true) }
         return null
     }
 
     fun newTimeline() = load(Timeline(name = "Trip", anchor = realLocation() ?: _timeline.value.anchor))
+
+    /** When the trip should leave (epoch s); null = now. */
+    var leaveAt: () -> Long? = { null }
+
+    /** Everything is set and nothing prepared yet for how the trip is now: the trip screen then prepares it by itself. */
+    fun needsPlanning(): Boolean {
+        val t = _timeline.value
+        val plan = (_plan.value as? TimelinePlanState.Planned)?.plan
+        if (t.size == 0 || t.issues().isNotEmpty()) return false
+        if (_plan.value is TimelinePlanState.Planning) return planningFor != t
+        val leave = leaveAt()
+        return plan == null || plan.isStaleFor(t) || (leave != null && kotlin.math.abs(plan.startEpochS - leave) > 60)
+    }
+
+    private var planningFor: Timeline? = null
 
     fun load(t: Timeline) {
         planJob?.cancel() // the plan being prepared belongs to the previous trip
@@ -178,13 +192,14 @@ class TimelineController(
 
     // ---- planning ---------------------------------------------------------------------------------
 
-    /** Plans every segment in order (start time = now + 1 min + previous durations). */
+    /** Plans every segment in order (start time = [leaveAt], or now + 1 min, + previous durations). */
     fun planAll() {
         planJob?.cancel()
         val t = _timeline.value
+        planningFor = t
         planJob = scope.launch {
             _plan.value = TimelinePlanState.Planning(0, t.size)
-            val start = System.currentTimeMillis() / 1000 + 60
+            val start = maxOf(leaveAt() ?: 0, System.currentTimeMillis() / 1000 + 60)
             val result = withContext(Dispatchers.Default) {
                 TimelinePlanner.plan(t, start, sources()) { i -> _plan.value = TimelinePlanState.Planning(i, t.size) }
             }
@@ -215,7 +230,7 @@ class TimelineController(
         }
 
         override suspend fun traffic(seg: Segment.Route, geometry: RouteGeometry, departEpochS: Long): com.mockroute.core.traffic.TrafficAnalysis? {
-            if (seg.profile == RoutingProfile.Walk || geometry.lengthM < 200) return null
+            if (!seg.profile.inTraffic || geometry.lengthM < 200) return null
             val key = settings()?.tomTomApiKey.orEmpty()
             if (key.isBlank()) return null
             val zone = ZoneId.systemDefault()

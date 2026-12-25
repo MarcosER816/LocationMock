@@ -117,8 +117,8 @@ class AuditFixesTest {
         val t = oneRoute(RoutingProfile.Car)
         val fallback = TimelinePlanner.plan(t, at(12), sources(route = { StraightLineProvider.build(it.inputs, it.profile, "Offline. Using a straight line.") })).segments[0]
         assertTrue(fallback.trajectory != null && "straight line" in fallback.warning!!, "${fallback.warning}")
-        val noTraffic = TimelinePlanner.plan(t, at(12), sources(traffic = { error("TomTom: quota used up") })).segments[0]
-        assertTrue(noTraffic.trajectory != null && "quota used up" in noTraffic.warning!!, "${noTraffic.warning}")
+        val noTraffic = TimelinePlanner.plan(t, at(12), sources(traffic = { throw com.mockroute.core.traffic.TrafficException.QuotaExceeded("TomTom") })).segments[0]
+        assertTrue(noTraffic.trajectory != null && "used up" in noTraffic.warning!!, "${noTraffic.warning}")
         // A straight line the user asked for is not a problem.
         assertNull(TimelinePlanner.plan(t, at(12), sources()).segments[0].warning)
     }
@@ -148,7 +148,7 @@ class AuditFixesTest {
         val s = t.segments[0] as Segment.StreetZone
         t = t.replace(0, s.copy(zone = s.zone.copy(vertices = area, closed = true)).withEnd(ll(200.0, 200.0)))
         val e = TimelinePlanner.plan(t, at(12), sources(graph = empty)).segments[0].error!!
-        assertTrue(e.startsWith("No streets for walking"), e)
+        assertTrue(e.startsWith("No streets to walk on"), e)
     }
 
     @Test

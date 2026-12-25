@@ -20,7 +20,7 @@ object Overpass {
     val ENDPOINTS = listOf("https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter")
     const val USER_AGENT = "MockRoute-Android/0.7 (personal, non-commercial mock-location app)"
     const val HIGHWAY_REGEX =
-        "^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|pedestrian|footway|path|steps|track)(_link)?$"
+        "^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|pedestrian|footway|cycleway|path|steps|track)(_link)?$"
 
     /** Overpass QL with a `poly:"lat lon …"` filter and `out geom;`. */
     fun query(polygon: List<LatLon>): String {

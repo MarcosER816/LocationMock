@@ -32,81 +32,76 @@ zip that you extract first.)
 - Open **Recents**, long-press (or swipe down on) the MockRoute card → **Lock** 🔒 so it is not killed.
 
 ## Using it
-1. On first launch, follow the setup wizard until every step is green (Settings ⚙ → **Check setup** reopens it).
-2. The map shows your real location (blue). **Tap** anywhere → **Be here** (stay at that point) or
-   **Walk here** (≈ 5 km/h from where you are now).
-3. Control it from the card at the bottom or the notification: **Pause / Resume / Stop**. Stop (or swiping MockRoute
-   out of Recents) gives you your real location back within ~30 s.
+The first time, follow the setup until every step is green (Settings ⚙ → **Check setup** opens it again). After that,
+the **?** button on the map (**How it works**) explains everything below on one page. The app is in English and Spanish.
 
-## Routes
-Use the toolbar at the top of the map:
-- **Route:** A starts at your location; tap the map to set B, and drag A/B to adjust. The route follows streets
-  for Walk / Car / Bus.
-- **Trace:** tap point after point; each stretch is routed along the streets. **Undo** / **Clear** (Clear can be
-  undone too).
-- **Draw:** the same, but with straight lines.
+The bar at the top says what you want to do: **Place**, **Route**, **Area** or **Trip**.
 
-The route is coloured by its own speeds: green = its slowest, yellow = its average, red = its fastest. A label shows the total time. The first
-plan takes the time the route provider gives; **Shuffle** makes a different one around it, and **Keep duration**
-keeps the time you see while shuffling. Tap the line to see the speed and arrival time at that spot (in Trace and Draw,
-long-press it: a tap adds a point). **Start** moves your mocked location along the route.
+### Place: be somewhere else
+Tap the map, or tap **Search a place** and type a name, an address or coordinates. Then:
+- **Be here:** the phone says it is there, at once.
+- **Go there now:** it travels from where you are, along the streets: Walk, Run, Bike, Car or Bus.
+- **Plan a route**, **Add to the trip**, **Copy** the coordinates or see it in **Google Maps**.
+- **☆** saves the place with a name (Home, Work…); saved places and your last searches appear in the search.
 
-## Speed & time
-Everything is automatic until you change it: the provider's time for this route, or the typical traffic for Car and
-Bus with a TomTom key. To use your own values, tap **Speed & time** in the route panel: set the speed range and the
-time range, and shape each one with a mean/mode and a consistency (higher = steadier), shown as live curves. Pick an
-acceleration preset or type a value. A green banner means it's possible. A red one explains why it isn't and offers
-two linked sliders (top speed ↔ longest time) plus **Apply**. If your average speed and your average time don't match
-each other, the time decides and the screen says at what speed you will really move. Your own values are for that route only: a different
-route starts automatic again. **Reset to automatic** goes back.
+You can also share a place **from Google Maps to MockRoute**, or open a map link with it.
 
-## Traffic (Car/Bus)
-With a free TomTom key (Settings → Traffic (Car/Bus)), Car and Bus routes get typical traffic for your departure time. Tap
-**Depart …** to choose it. The app predicts the trip duration and marks the worst congestion points in red
-("≈ 08:14, 14 km/h, +4 min"). One prediction uses at most 12 of the 2,500 free daily TomTom requests, and is reused
-for 7 days.
+While the phone is somewhere, **Move by hand** shows a round pad: push it where you want to go; the further from the
+middle, the faster.
 
-## Areas
-Toolbar → **Area**, then pick **Building** or **Streets**.
+### Route: go from A to B
+A is your location; tap the map (or search) to set B. Drag A or B to change them. Three ways to make it:
+- **Best way:** the app finds the way.
+- **Street by street:** tap corner by corner; the path follows the streets.
+- **Draw freely:** straight lines between your points.
 
-**Building** (wander freely inside):
-1. **Shape:** tap the corners and tap **Close shape**.
-2. **Start point / End point:** tap near the walls; both always sit on the edge.
-3. **Favourite spots:** mark where you tend to be (drag the circles, adjust size and rotation). **3D preview** shows
-   the result as a surface.
-4. **Start:** you enter at A, wander around (pausing sometimes) and leave at B after the planned time.
+The colours show the speed: green = slowest, yellow = average, red = fastest. Tap the line to see the speed and the time
+at that spot. **Preview** plays the whole way in 15 seconds on the map without telling the phone. **Leave** sets when to
+go (today, tomorrow or in 2 days). **Shuffle** does the same route a little differently. **Start** makes the phone travel.
 
-**Streets** (Walk / Car / Bus): draw a neighbourhood. The app loads its streets from OpenStreetMap once (kept 30
-days; **Update streets** loads them again), and you wander only along real streets inside it. A and B can be inside
-or on the edge and snap to the nearest street.
+**Speed & time** is automatic: the time the map service gives, or the usual traffic for cars and buses. To change it,
+move one slider from **Slower** to **Faster**, or tap − and +; **How even** says how much the speed changes on the way.
+**Fine tuning** has the exact limits, the curves and the acceleration. What you change is for that route only.
 
-## Trips
-Tap **⏱ Trip** on the map to chain steps: **+ Route / + Building / + Streets / + Pause**. Each new step opens at once,
-ready to draw; **Done** takes you back to the trip. The button at the bottom always says what comes next. Points are named A, B, C…; each
-step starts where the previous one ends, and those shared points are fixed (only the first and last point move;
-steps are added or deleted only at the start or the end). The first point A is your real location. Speed and time are
-automatic for every step unless you set them. **Start trip** prepares everything and runs the whole day in one go;
-the notification shows the current step, and **Next step** jumps ahead. While it runs the trip can't be changed; if you stop it
-half-way, **Continue** goes on from there. **Save as…** and **Load** keep trips on the phone;
-**Export JSON / Import** move them between phones, and **Export GPX** saves the planned track.
+### Area: walk around
+Tap the corners and tap the first one again to finish. **Building** walks freely inside the walls; **Streets** goes only
+along the streets inside it. Then tap where it starts and where it ends. You can add **favourite spots**, where you spend
+more time.
 
-If a trip is interrupted (for example, the phone closed the app), the map offers **Resume trip** when you come back.
+### Trip: a whole day
+Join several steps: **Go to a place**, **Route on the map**, **Stay a while**, **Walk around a building**, **Go around
+some streets**, **Back to the start**. Each step starts where the one before ended, so only the first and the last one
+can be deleted. The app works out all the times by itself. Trips can be saved, shared with another phone, or exported as
+GPX; a GPX track from another app can be opened as a trip.
 
-## GPS noise
-Settings → **GPS noise**. **Realistic** (the default): the dot drifts slowly and stays within a metre of the true
-path, as Google Maps shows a real phone. **Light:** half of that. **Heavy:** a bad signal, with errors of several
-metres, jumps and missed fixes. **Off:** a perfect line. Each environment has its own strength slider; the **Debug overlay** shows the true path against the
-reported points.
+### While it runs
+The card on the map and the notification have **Pause** and **Stop**. **Stop** (or closing the app from the recent apps)
+gives the phone its real location back. **At the end** decides what happens on arrival: stay there, go back and repeat,
+or stop by itself. If the phone closes the app during a trip, the map offers to go on when you come back.
 
-## Optional API keys (stored only on your phone)
-Street routing needs a free key, pasted in **MockRoute → Settings ⚙ → Routing** (saved as you type, kept only on
-the phone; never in this repository or the APK):
-- **OpenRouteService:** sign up at openrouteservice.org (HeiGIT) and copy your key. Use **Test routing** to check it.
-- **GraphHopper** (alternative): graphhopper.com → API key (free: 500 credits/day, non-commercial).
+### Settings
+- **GPS signal:** Normal (the default) drifts slowly within a metre, as Google Maps shows a real phone. Very good: half of
+  that. Perfect: the exact point. Bad: several metres off, with jumps and gaps.
+- **Language, units and map** (dark or light), keep the screen on, vibration.
+- **Running in the background:** a 10-minute test that tells you whether the phone stops the app.
+- **Advanced:** for special cases; everything works without it.
 
-Without a key, the app still works with straight-line routes.
+## Optional free keys (stored only on your phone)
+Without keys the app works with straight lines. To follow the streets and know the traffic, paste them in **Settings →
+Routes and traffic** (saved as you type; never in this repository or the APK):
+- **OpenRouteService** (openrouteservice.org): routes along the streets. **Test the routes** checks it.
+- **TomTom** (developer.tomtom.com): the usual traffic for cars and buses. One route uses at most 12 of the 2,500 free
+  daily questions, and the answer is reused for 7 days.
+- **GraphHopper** (graphhopper.com): only if you choose it instead of OpenRouteService, in Advanced.
+
+## What leaves the phone
+Only what each service needs, and only when you use it: the points of a route (OpenRouteService or GraphHopper, TomTom),
+the outline of a street area (OpenStreetMap's Overpass), the map you look at (OpenFreeMap), and the text you search, after
+you tap Search: the phone's own search (Google) and, if it finds nothing, Photon (OpenStreetMap data) with the map's
+position rounded to about 10 km.
 
 ## Developing
 - `./gradlew :core:test` — pure-Kotlin logic tests (no Android SDK needed).
+- `python3 tools/check_spanish.py` — lists texts without a Spanish translation.
 - `./gradlew :app:assembleDebug` — needs an Android SDK (platform 36); CI does this on every push.
 - Agents: read `CLAUDE.md`, `docs/ROADMAP.md` and `docs/HANDOFF.md` first.

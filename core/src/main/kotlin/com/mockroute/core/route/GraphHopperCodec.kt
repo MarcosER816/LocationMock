@@ -25,7 +25,8 @@ object GraphHopperCodec {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
 
     fun profileName(profile: RoutingProfile): String = when (profile) {
-        RoutingProfile.Walk -> "foot"
+        RoutingProfile.Walk, RoutingProfile.Run -> "foot"
+        RoutingProfile.Bike -> "bike"
         RoutingProfile.Car -> "car"
         RoutingProfile.Bus -> "car" // no bus/truck profile on the free plan
     }
@@ -86,7 +87,7 @@ object GraphHopperCodec {
         return RouteResult(
             geometry = geometry,
             distanceM = if (path.distance > 0) path.distance else geometry.lengthM,
-            durationS = (path.time / 1000.0).takeIf { it > 0 },
+            durationS = (path.time / 1000.0).takeIf { it > 0 && profile.routerKnowsTime },
             providerId = providerId,
             profile = profile,
             spans = spans,

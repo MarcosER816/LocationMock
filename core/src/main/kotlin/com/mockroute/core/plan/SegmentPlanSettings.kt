@@ -33,6 +33,15 @@ data class GammaSetting(
      */
     fun typical(): Double = if (centerKind == CenterKind.Mean && hi > lo) center.coerceIn(lo, hi) else distribution().mean
 
+    /** The same shape around another centre: the range grows or shrinks with it, up to [cap]. */
+    fun scaledTo(newCenter: Double, cap: Double): GammaSetting {
+        val c = newCenter.coerceIn(cap * 1e-3, cap)
+        val now = center.takeIf { it > 0 && hi > lo } ?: return GammaSetting(c * 0.5, minOf(cap, c * 1.6), c, 4.0)
+        val f = c / now
+        // Close to the cap the upper half has no room; the centre still counts.
+        return copy(lo = minOf(lo * f, c * 0.999), hi = (hi * f).coerceIn(minOf(c * 1.001, cap), cap), center = minOf(c, cap * 0.999))
+    }
+
     /** New range; the centre is kept if still inside, else moved to the middle. */
     fun withRange(newLo: Double, newHi: Double): GammaSetting {
         val l = minOf(newLo, newHi)
@@ -98,6 +107,8 @@ data class SegmentPlanSettings(
         fun streetDefaults(profile: RoutingProfile): SegmentPlanSettings {
             val (v, t) = when (profile) {
                 RoutingProfile.Walk -> Triple(3.0, 5.0, 6.5) to Triple(15.0, 25.0, 45.0)
+                RoutingProfile.Run -> Triple(7.0, 10.0, 13.0) to Triple(15.0, 25.0, 45.0)
+                RoutingProfile.Bike -> Triple(7.0, 15.0, 25.0) to Triple(15.0, 25.0, 45.0)
                 RoutingProfile.Car -> Triple(10.0, 25.0, 50.0) to Triple(10.0, 20.0, 35.0)
                 RoutingProfile.Bus -> Triple(5.0, 18.0, 40.0) to Triple(15.0, 25.0, 40.0)
             }
@@ -114,6 +125,8 @@ data class SegmentPlanSettings(
         fun defaults(profile: RoutingProfile, distanceM: Double): SegmentPlanSettings {
             val (vLo, vMean, vHi) = when (profile) {
                 RoutingProfile.Walk -> Triple(3.0, 5.0, 6.5)
+                RoutingProfile.Run -> Triple(7.0, 10.0, 13.0)
+                RoutingProfile.Bike -> Triple(7.0, 16.0, 25.0)
                 RoutingProfile.Car -> Triple(10.0, 35.0, 60.0)
                 RoutingProfile.Bus -> Triple(5.0, 20.0, 45.0)
             }.let { (a, b, c) -> Triple(a * KMH, b * KMH, c * KMH) }

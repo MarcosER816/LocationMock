@@ -82,7 +82,7 @@ fun GammaChart(
         Row(Modifier.fillMaxWidth()) {
             Text(format(dist.lo), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
             Text(
-                "mean ${format(dist.mean)}",
+                I18n.f("average %s", format(dist.mean)),
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.labelSmall,
                 color = meanColor,

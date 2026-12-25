@@ -1,11 +1,8 @@
 package com.mockroute.app.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
-import com.mockroute.app.ui.theme.AppMotion
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,17 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,177 +22,232 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mockroute.core.dist.BoundedGamma
 import com.mockroute.core.plan.AccelerationPreset
 import com.mockroute.core.plan.AutoSettings
-import com.mockroute.core.plan.CenterKind
 import com.mockroute.core.plan.CoupledSliders
 import com.mockroute.core.plan.Feasibility
 import com.mockroute.core.plan.GammaSetting
 import com.mockroute.core.plan.SegmentPlanSettings
+import com.mockroute.core.route.RoutingProfile
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 private const val KMH = 3.6
 
-private fun fmtKmh(mps: Double) = UiUnits.speed(mps)
-
 /** Durations for the UI, always spelled out: "2 min 30 s", "25 min", "1 h 05 min". */
 internal fun fmtHmm(seconds: Double): String = if (seconds.isFinite()) com.mockroute.core.Units.formatDuration(seconds) else "∞"
 
-/** Time slider scales: fine control up to 1 hour by default, 6 hours (the cap) for long trips. */
-private val TIME_SCALES = listOf("1 h" to 3600.0, "6 h" to CoupledSliders.T_CAP)
+/** Next round time from [s] in direction [dir]: 10 s steps below 5 min, 1 min below 1 h, then 5 min. */
+internal fun stepTime(s: Double, dir: Int): Double {
+    val step = if (s < 300 || (s <= 300 && dir < 0)) 10.0 else if (s < 3600 || (s <= 3600 && dir < 0)) 60.0 else 300.0
+    val k = s / step
+    return (if (dir > 0) kotlin.math.floor(k + 1e-6) + 1 else kotlin.math.ceil(k - 1e-6) - 1) * step
+}
 
+/** Speed & time of the route ([indoor] = false) or of the area. */
 @Composable
 fun PlanScreen(vm: MainViewModel, onBack: () -> Unit, indoor: Boolean = false) {
-    val routePlan by vm.plan.collectAsStateWithLifecycle()
-    val zonePlan by vm.zonePlanSettings.collectAsStateWithLifecycle()
-    val editor by vm.editor.state.collectAsStateWithLifecycle()
-    val zoneState by vm.zone.state.collectAsStateWithLifecycle()
-    val p = if (indoor) zonePlan else routePlan
-    val custom by (if (indoor) vm.zoneCustomPlan else vm.customPlan).collectAsStateWithLifecycle()
-    val automatic by vm.automatic.collectAsStateWithLifecycle()
-    val streets = zoneState.def.kind == com.mockroute.core.zone.ZoneKind.Streets
-    val profile = if (!indoor) editor.profile else if (streets) zoneState.def.profile else com.mockroute.core.route.RoutingProfile.Walk
-    // Feasibility distance: the route length, or for a zone the shortest inside path A→B.
-    val d = if (indoor) remember(zoneState.def) { vm.zoneShortestPath() } ?: 0.0 else editor.result?.geometry?.lengthM ?: 0.0
-    val update: ((SegmentPlanSettings) -> SegmentPlanSettings) -> Unit = if (indoor) vm::updateZonePlan else vm::updatePlan
-    val feasibility: (SegmentPlanSettings) -> Feasibility.Result =
-        if (indoor) { s -> com.mockroute.core.zone.ZonePlanner.feasibility(d, s) } else { s -> s.feasibility(d) }
-
     Scaffold { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Speed & time", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        if (indoor) "${I18n.tr(if (streets) "Streets" else "Building")} · shortest way A→B ${formatDistance(d)} (wandering makes it longer)"
-                        else "${I18n.tr("Route")}: ${formatDistance(d)} · ${I18n.tr(profile.label)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                OutlinedButton(onClick = onBack) { Text("Done") }
-            }
-
-            Text(
-                when {
-                    custom != null && indoor -> "Your own values."
-                    custom != null -> "Your own values for this route. A different route starts with automatic values again."
-                    indoor -> "Standard values. Change anything you like."
-                    automatic?.kind == AutoSettings.Source.Traffic -> "Automatic, from traffic (TomTom historic). Change anything you like."
-                    automatic?.kind == AutoSettings.Source.Provider -> "Automatic, the route provider's own time. Change anything you like."
-                    automatic == null -> "Standard values. Change anything you like."
-                    else -> "Automatic, the usual speed at this hour (the route has no time of its own). Change anything you like."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            if (!indoor && custom == null && automatic?.limited == true) {
-                Text(
-                    "That time isn't possible within the limits (100 km/h, 6 h, the acceleration), so this route takes another one.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                )
-            }
-            // Without a route there is no distance to compare with.
-            if (indoor || d > 0) FeasibilityBanner(d, p, feasibility, onApply = { c -> update { it.applyCoupled(c) } })
-            // An area can be walked for as long as you like; on a route, average speed and average time can contradict each other.
-            if (!indoor && custom != null) p.paceConflict(d)?.let { real ->
-                Text(
-                    "Your averages don't match: at ${fmtKmh(p.speed.typical())} this route takes ${fmtHmm(d / p.speed.typical())}. " +
-                        "The time comes first, so you'll move at about ${fmtKmh(real)} (${fmtHmm(d / real)}).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                )
-            }
-
-            GammaCard(
-                title = "Speed",
-                setting = p.speed,
-                rangeMax = CoupledSliders.V_CAP,
-                toUi = { it * KMH },
-                fromUi = { it / KMH },
-                uiStep = 1.0,
-                format = ::fmtKmh,
-                onChange = { s -> update { it.copy(speed = s) } },
-            )
-            GammaCard(
-                title = "Time",
-                setting = p.time,
-                rangeMax = CoupledSliders.T_CAP,
-                scales = TIME_SCALES,
-                toUi = { it / 60.0 },
-                fromUi = { it * 60.0 },
-                uiStep = 1.0,
-                format = ::fmtHmm,
-                onChange = { s -> update { it.copy(time = s) } },
-            )
-            AccelerationCard(p, profile, onChange = { a, preset ->
-                update { it.copy(aMaxMps2 = a, accelPreset = preset) }
-            })
-            TextButton(onClick = if (indoor) vm::resetZonePlan else vm::resetPlan, enabled = custom != null) {
-                Text(if (indoor) "Reset to standard values" else "Reset to automatic")
-            }
+            if (indoor) AreaPlan(vm, onBack) else RoutePlan(vm, onBack)
         }
     }
 }
 
 @Composable
-private fun FeasibilityBanner(
-    d: Double,
-    p: SegmentPlanSettings,
-    feasibility: (SegmentPlanSettings) -> Feasibility.Result,
-    onApply: (CoupledSliders) -> Unit,
-) {
-    val result = remember(d, p) { feasibility(p) }
-    val ok = result.feasible
-    val container by animateColorAsState(
-        if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer, AppMotion.spec(), label = "feasible",
-    )
-    Card(
-        Modifier.fillMaxWidth().animateContentSize(AppMotion.spec()),
-        colors = CardDefaults.cardColors(
-            containerColor = container,
-            contentColor = if (ok) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer,
-        ),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (ok) {
-                Text("Feasible ✓", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
-                Text("Needs ≥ ${fmtKmh(result.requiredAverageMps)} average to arrive by ${fmtHmm(p.tMax)}.")
-                Text(
-                    "Fastest possible at ${fmtKmh(p.vMax)} with a = ${"%.1f".format(Locale.US, p.aMaxMps2)} m/s²: " +
-                        fmtHmm(result.tMinPhysS),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            } else {
-                Text("Not feasible", style = MaterialTheme.typography.titleMedium)
-                result.issues.forEach { Text("• " + issueText(it, d, p, result)) }
-                if (Feasibility.Issue.TooSlow in result.issues || Feasibility.Issue.NoSpeed in result.issues) {
-                    CoupledPanel(d, p, onApply)
-                }
-            }
+internal fun ScreenTitle(title: String, detail: String?, button: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
+        OutlinedButton(onClick = onBack) { Text(button) }
     }
 }
 
+@Composable
+private fun ColumnScope.RoutePlan(vm: MainViewModel, onBack: () -> Unit) {
+    val p by vm.plan.collectAsStateWithLifecycle()
+    val editor by vm.editor.state.collectAsStateWithLifecycle()
+    val custom by vm.customPlan.collectAsStateWithLifecycle()
+    val automatic by vm.automatic.collectAsStateWithLifecycle()
+    val status by vm.planner.status.collectAsStateWithLifecycle()
+    val lockTime by vm.planner.lockTime.collectAsStateWithLifecycle()
+    val profile = editor.profile
+    val d = editor.result?.geometry?.lengthM ?: 0.0
+    ScreenTitle("Speed & time", "${profile.icon} ${I18n.tr(profile.label)} · ${formatDistance(d)}", "Done", onBack)
+
+    // One slider: speed and time are two sides of the same thing.
+    val variation = AutoSettings.variationOf(profile, p)
+    Section("How fast") {
+        val range = remember(d, profile, p.aMaxMps2, variation) { AutoSettings.timeRangeS(profile, d, p.aMaxMps2, variation ?: AutoSettings.Variation.Natural) }
+        if (d < 1 || range.isEmpty()) {
+            Text(
+                if (d < 1) "Make a route first." else "This route is too long for this way of moving: it would take more than 6 hours. Make it shorter, or go by car.",
+                color = MaterialTheme.colorScheme.error,
+            )
+        } else {
+            val t = p.time.typical()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Hint("Takes")
+                    Text(fmtHmm(t), style = MaterialTheme.typography.headlineSmall)
+                }
+                OutlinedButton(onClick = { vm.setRouteTime(stepTime(t, -1).coerceIn(range)) }, enabled = t > range.start + 1, modifier = Modifier.semantics { contentDescription = I18n.tr("Less time") }) { Text("−") }
+                OutlinedButton(onClick = { vm.setRouteTime(stepTime(t, 1).coerceIn(range)) }, enabled = t < range.endInclusive - 1, modifier = Modifier.padding(start = 8.dp).semantics { contentDescription = I18n.tr("More time") }) { Text("+") }
+            }
+            Text(I18n.f("%s on average", UiUnits.speed(d / t)), style = MaterialTheme.typography.titleMedium)
+            // Even steps in speed: slow on the left, fast on the right.
+            val slow = d / range.endInclusive
+            val fast = d / range.start
+            Slider(
+                value = (d / t).coerceIn(slow, fast).toFloat(),
+                onValueChange = { v -> vm.setRouteTime((d / v).coerceIn(range)) },
+                valueRange = slow.toFloat()..fast.toFloat(),
+                modifier = Modifier.semantics { contentDescription = I18n.tr("How fast") },
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Hint("Slower")
+                Hint("Faster")
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Hint(
+                when {
+                    custom != null -> "Set by you, for this route."
+                    automatic?.kind == AutoSettings.Source.Traffic -> "Automatic: the usual traffic at that hour."
+                    automatic?.kind == AutoSettings.Source.Provider -> "Automatic: the time the map service gives."
+                    else -> "Automatic: the usual speed at this hour."
+                },
+                Modifier.weight(1f),
+            )
+            if (custom != null) TextButton(onClick = vm::resetPlan) { Text("Back to automatic") }
+        }
+        if (custom == null && automatic?.limited == true) Hint("The original time isn't possible with the app's limits (100 km/h, 6 hours), so this route takes another one.")
+    }
+
+    if (d >= 1) {
+        Section("How even") {
+            Choices(AutoSettings.Variation.entries.map { it to it.label }, variation) { v -> vm.setRouteTime(p.time.typical(), v) }
+            Hint(
+                when (variation) {
+                    AutoSettings.Variation.Steady -> "Almost the same speed all the way."
+                    AutoSettings.Variation.Natural -> "Now a bit faster, now a bit slower, like most people."
+                    AutoSettings.Variation.Irregular -> "Big changes of speed along the way."
+                    null -> "Your own ranges (see Fine tuning)."
+                },
+            )
+            (status as? PlanStatus.Ready)?.generated?.let { g ->
+                SpeedOverTimeChart(g.plan, g.scale, Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = vm.planner::reroll) { Text("Shuffle") }
+                    Hint("Another way of doing it, with the same settings.", Modifier.weight(1f))
+                }
+            }
+            SwitchRow("Shuffle keeps the time", lockTime, "Off: each shuffle takes a little more or less.", onChange = vm.planner::setLockTime)
+        }
+    }
+    Expander("Fine tuning", "Exact limits, how values are drawn, and acceleration") {
+        FineTuning(p, profile, onChange = vm::updatePlan, distanceM = d, feasibility = { it.feasibility(d) })
+    }
+}
+
+@Composable
+private fun ColumnScope.AreaPlan(vm: MainViewModel, onBack: () -> Unit) {
+    val p by vm.zonePlanSettings.collectAsStateWithLifecycle()
+    val zoneState by vm.zone.state.collectAsStateWithLifecycle()
+    val custom by vm.zoneCustomPlan.collectAsStateWithLifecycle()
+    val lockTime by vm.zonePlanner.lockTime.collectAsStateWithLifecycle()
+    val streets = zoneState.def.kind == com.mockroute.core.zone.ZoneKind.Streets
+    val profile = if (streets) zoneState.def.profile else RoutingProfile.Walk
+    // The shortest way from start to end has to fit in; moving around makes it longer.
+    val d = remember(zoneState.def) { vm.zoneShortestPath() } ?: 0.0
+    val feasibility: (SegmentPlanSettings) -> Feasibility.Result = { com.mockroute.core.zone.ZonePlanner.feasibility(d, it) }
+    ScreenTitle("Speed & time", if (streets) "${I18n.tr("Streets")} · ${profile.icon} ${I18n.tr(profile.label)}" else "Building", "Done", onBack)
+
+    Section("How long to stay") {
+        val t = p.time.typical()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(fmtHmm(t), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { vm.setZoneTime(stepTime(t, -1).coerceAtLeast(60.0)) }, enabled = t > 61, modifier = Modifier.semantics { contentDescription = I18n.tr("Less time") }) { Text("−") }
+            OutlinedButton(onClick = { vm.setZoneTime(stepTime(t, 1).coerceAtMost(CoupledSliders.T_CAP)) }, enabled = t < CoupledSliders.T_CAP - 60, modifier = Modifier.padding(start = 8.dp).semantics { contentDescription = I18n.tr("More time") }) { Text("+") }
+        }
+        TimeSlider(t, 60.0, CoupledSliders.T_CAP, "How long to stay") { vm.setZoneTime(it) }
+        SwitchRow("Shuffle keeps the time", lockTime, "Off: each shuffle takes a little more or less.", onChange = vm.zonePlanner::setLockTime)
+    }
+    Section("How fast") {
+        val v = p.speed.typical()
+        Text(I18n.f("%s on average", UiUnits.speed(v)), style = MaterialTheme.typography.titleMedium)
+        val kmh = AutoSettings.paceRangeKmh(profile)
+        Slider(
+            value = (v * KMH).coerceIn(kmh.start, kmh.endInclusive).toFloat(),
+            onValueChange = { vm.setZoneSpeed(it / KMH) },
+            valueRange = kmh.start.toFloat()..kmh.endInclusive.toFloat(),
+            modifier = Modifier.semantics { contentDescription = I18n.tr("How fast") },
+        )
+        Hint("While moving; stops aren't counted.")
+    }
+    if (d > 0 && !remember(d, p) { feasibility(p) }.feasible) Text(
+        "There isn't enough time to get from the start to the end. Stay longer or go faster.",
+        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+    )
+    if (custom != null) TextButton(onClick = vm::resetZonePlan) { Text("Back to the usual values") }
+    Expander("Fine tuning", "Exact limits, how values are drawn, and acceleration") {
+        FineTuning(p, profile, onChange = vm::updateZonePlan, distanceM = d, feasibility = feasibility)
+    }
+}
+
+/** A time slider with room for minutes on the left and hours on the right. */
+@Composable
+internal fun TimeSlider(value: Double, min: Double, max: Double, label: String, onChange: (Double) -> Unit) {
+    val x = ((value.coerceIn(min, max) - min) / (max - min)).pow(1 / 2.5)
+    Slider(
+        value = x.toFloat(),
+        onValueChange = { v ->
+            val s = min + (max - min) * v.toDouble().pow(2.5)
+            val step = if (s < 600) 30.0 else if (s < 3600) 60.0 else 300.0
+            onChange(((s / step).roundToInt() * step).coerceIn(min, max))
+        },
+        modifier = Modifier.semantics { contentDescription = I18n.tr(label) },
+    )
+}
+
+/** Every value one by one, for those who want it. */
+@Composable
+private fun FineTuning(
+    p: SegmentPlanSettings,
+    profile: RoutingProfile,
+    onChange: ((SegmentPlanSettings) -> SegmentPlanSettings) -> Unit,
+    distanceM: Double,
+    feasibility: (SegmentPlanSettings) -> Feasibility.Result,
+) {
+    val result = remember(distanceM, p) { feasibility(p) }
+    if (distanceM > 0 && !result.feasible) Section("These values don't fit together") {
+        result.issues.forEach { Text("• " + issueText(it, distanceM, p, result), style = MaterialTheme.typography.bodyMedium) }
+        if (Feasibility.Issue.TooSlow in result.issues || Feasibility.Issue.NoSpeed in result.issues) CoupledPanel(distanceM, p) { c -> onChange { it.applyCoupled(c) } }
+    }
+    DistributionCard("Speed", p.speed, CoupledSliders.V_CAP, 1 / KMH, UiUnits::speed) { s -> onChange { it.copy(speed = s) } }
+    DistributionCard("Time", p.time, CoupledSliders.T_CAP, 60.0, ::fmtHmm) { s -> onChange { it.copy(time = s) } }
+    AccelerationCard(p, profile) { a, preset -> onChange { it.copy(aMaxMps2 = a, accelPreset = preset) } }
+}
+
 private fun issueText(i: Feasibility.Issue, d: Double, p: SegmentPlanSettings, r: Feasibility.Result): String = when (i) {
-    Feasibility.Issue.TooSlow ->
-        "At most ${fmtKmh(p.vMax)} (a = ${"%.1f".format(Locale.US, p.aMaxMps2)} m/s²) the fastest time is " +
-            "${fmtHmm(r.tMinPhysS)}, more than the longest time you allow (${fmtHmm(p.tMax)})."
-    Feasibility.Issue.TooShort ->
-        "Too short: at least ${fmtKmh(p.vMin)} for at least ${fmtHmm(p.tMin)} covers " +
-            "${formatDistance(p.vMin * p.tMin)} > ${formatDistance(d)}. Lower the slowest speed or the shortest time."
-    Feasibility.Issue.TimeRangeInverted -> "The shortest time is above the longest."
-    Feasibility.Issue.SpeedRangeInverted -> "The slowest speed is above the fastest."
-    Feasibility.Issue.NoSpeed -> "The top speed is 0."
+    Feasibility.Issue.TooSlow -> I18n.f("At %s at most, it takes at least %s, but you allow only %s.", UiUnits.speed(p.vMax), fmtHmm(r.tMinPhysS), fmtHmm(p.tMax))
+    Feasibility.Issue.TooShort -> I18n.f("The way is only %s: at %s or more it's over before %s have passed.", formatDistance(d), UiUnits.speed(p.vMin), fmtHmm(p.tMin))
+    Feasibility.Issue.TimeRangeInverted -> I18n.tr("The shortest time is above the longest.")
+    Feasibility.Issue.SpeedRangeInverted -> I18n.tr("The slowest speed is above the fastest.")
+    Feasibility.Issue.NoSpeed -> I18n.tr("The top speed is 0.")
 }
 
 /** The linked (v_max, t_max) sliders. Default proposal: keep v_max, raise t_max (rounded up to the minute). */
@@ -213,156 +257,70 @@ private fun CoupledPanel(d: Double, p: SegmentPlanSettings, onApply: (CoupledSli
         mutableStateOf(CoupledSliders.propose(d, p.aMaxMps2, p.vMax.coerceAtLeast(0.1), p.tMax))
     }
     if (c.tooLongForCaps) {
-        Text(
-            "Too long: even 100 km/h for 6 h isn't enough. Make the route shorter.",
-        )
+        Text("Too long: even 100 km/h for 6 h isn't enough. Make the route shorter.")
         return
     }
-    Text("Fix it (lowering one raises the other):", style = MaterialTheme.typography.labelLarge)
-    Text("${I18n.tr("Top speed")}: ${fmtKmh(c.vMax)}")
-    Slider(
-        value = (c.vMax * KMH).toFloat(),
-        onValueChange = { c = c.withVMax(it.roundToInt() / KMH) },
-        valueRange = 0f..100f,
-    )
+    Hint("Lowering one raises the other just enough:")
+    Text("${I18n.tr("Top speed")}: ${UiUnits.speed(c.vMax)}")
+    Slider(value = (c.vMax * KMH).toFloat(), onValueChange = { c = c.withVMax(it.roundToInt() / KMH) }, valueRange = 0f..100f)
     Text("${I18n.tr("Longest time")}: ${fmtHmm(c.tMax)}")
-    val tScale = if (maxOf(c.tMax, c.tFloor) > 3600.0) 360f else 60f
-    Slider(
-        value = (c.tMax / 60.0).toFloat(),
-        onValueChange = { c = c.withTMax(it.roundToInt() * 60.0) },
-        valueRange = 0f..tScale,
-    )
-    Text(if (tScale == 60f) "Slider: 0 – 1 h" else "Slider: 0 – 6 h", style = MaterialTheme.typography.bodySmall)
-    Button(onClick = { onApply(c) }) { Text("Apply ${fmtKmh(c.vMax)} / ${fmtHmm(c.tMax)}") }
+    Slider(value = (c.tMax / 60.0).toFloat(), onValueChange = { c = c.withTMax(it.roundToInt() * 60.0) }, valueRange = 0f..if (maxOf(c.tMax, c.tFloor) > 3600.0) 360f else 60f)
+    Button(onClick = { onApply(c) }) { Text("Use these") }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** Limits, usual value and how close to it the drawn values stay (a bounded gamma distribution). */
 @Composable
-private fun GammaCard(
-    title: String,
-    setting: GammaSetting,
-    rangeMax: Double,
-    toUi: (Double) -> Double,
-    fromUi: (Double) -> Double,
-    uiStep: Double,
-    format: (Double) -> String,
-    onChange: (GammaSetting) -> Unit,
-    scales: List<Pair<String, Double>>? = null,
-) {
+private fun DistributionCard(title: String, setting: GammaSetting, max: Double, step: Double, format: (Double) -> String, onChange: (GammaSetting) -> Unit) {
     val dist: BoundedGamma = remember(setting) { setting.distribution() }
-    // Slider scale (time only): the smallest scale that fits the current range.
-    var scaleMax by remember { mutableStateOf(scales?.firstOrNull { it.second >= setting.hi }?.second ?: rangeMax) }
-    val sliderMax = if (scales != null) maxOf(scaleMax, setting.hi) else rangeMax
-    Card {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text("Range ${format(setting.lo)} – ${format(setting.hi)}", style = MaterialTheme.typography.bodyMedium)
-            RangeSlider(
-                value = toUi(setting.lo).toFloat()..toUi(setting.hi).toFloat(),
-                onValueChange = { r ->
-                    val lo = fromUi((r.start / uiStep).roundToInt() * uiStep)
-                    val hi = fromUi((r.endInclusive / uiStep).roundToInt() * uiStep)
-                    onChange(setting.withRange(lo, hi))
-                },
-                valueRange = 0f..toUi(sliderMax).toFloat(),
+    // Times get an hour's scale unless they need more.
+    val sliderMax = if (title == "Time" && setting.hi <= 3600.0) 3600.0 else max
+    Section(title) {
+        Text(I18n.f("Never below %s or above %s", format(setting.lo), format(setting.hi)), style = MaterialTheme.typography.bodyMedium)
+        RangeSlider(
+            value = (setting.lo / step).toFloat()..(setting.hi / step).toFloat(),
+            onValueChange = { r -> onChange(setting.withRange(r.start.roundToInt() * step, r.endInclusive.roundToInt() * step)) },
+            valueRange = 0f..(sliderMax / step).toFloat(),
+        )
+        if (title == "Time" && sliderMax < max) TextButton(onClick = { onChange(setting.withRange(setting.lo, 3660.0)) }) { Text("Allow more than 1 hour") }
+        if (setting.hi > setting.lo) {
+            Text(I18n.f("Usually %s", format(setting.center)), style = MaterialTheme.typography.bodyMedium)
+            Slider(
+                value = setting.center.toFloat(), onValueChange = { onChange(setting.copy(center = it.toDouble(), centerKind = com.mockroute.core.plan.CenterKind.Mean)) },
+                valueRange = setting.lo.toFloat()..setting.hi.toFloat(),
             )
-            if (scales != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Slider scale:", style = MaterialTheme.typography.bodySmall)
-                    scales.forEach { (label, max) ->
-                        FilterChip(
-                            selected = scaleMax == max,
-                            onClick = {
-                                scaleMax = max
-                                if (setting.hi > max) onChange(setting.withRange(minOf(setting.lo, max), max))
-                            },
-                            label = { Text("0 – $label") },
-                        )
-                    }
-                }
-            }
-            SingleChoiceSegmentedButtonRow {
-                CenterKind.entries.forEachIndexed { i, k ->
-                    SegmentedButton(
-                        selected = setting.centerKind == k,
-                        onClick = { onChange(setting.copy(centerKind = k)) },
-                        shape = SegmentedButtonDefaults.itemShape(i, CenterKind.entries.size, baseShape = com.mockroute.app.ui.theme.AppShapes.Button),
-                        icon = {},
-                    ) { Text(k.name) }
-                }
-            }
-            if (setting.hi > setting.lo) {
-                Text("${setting.centerKind.name}: ${format(setting.center)}", style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = setting.center.toFloat(),
-                    onValueChange = { onChange(setting.copy(center = it.toDouble())) },
-                    valueRange = setting.lo.toFloat()..setting.hi.toFloat(),
-                )
-                Text(String.format(Locale.US, "Consistency: %.1f (higher = steadier)", setting.shape), style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = setting.shape.toFloat(),
-                    onValueChange = { onChange(setting.copy(shape = (it * 2).roundToInt() / 2.0)) },
-                    valueRange = BoundedGamma.MIN_SHAPE.toFloat()..BoundedGamma.MAX_SHAPE.toFloat(),
-                )
-                val wanted = setting.center
-                val achieved = if (setting.centerKind == CenterKind.Mean || setting.shape <= 1.0) dist.mean else dist.mode
-                if (kotlin.math.abs(achieved - wanted) > 1e-3 * (setting.hi - setting.lo)) {
-                    Text(
-                        "With shape ${"%.1f".format(Locale.US, setting.shape)} the ${setting.centerKind.name.lowercase()} " +
-                            "can reach at most ${format(achieved)}: raise the shape or widen the range.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                if (setting.centerKind == CenterKind.Mode && setting.shape <= 1.0) {
-                    Text("Mode needs shape > 1; using the mean.", style = MaterialTheme.typography.bodySmall)
-                }
-            } else {
-                Text("Fixed at ${format(setting.lo)} (range has zero width).", style = MaterialTheme.typography.bodySmall)
-            }
-            GammaChart(dist, format, Modifier.fillMaxWidth().padding(top = 8.dp))
+            Text("How close it stays to that", style = MaterialTheme.typography.bodyMedium)
+            Slider(
+                value = setting.shape.toFloat(), onValueChange = { onChange(setting.copy(shape = (it * 2).roundToInt() / 2.0)) },
+                valueRange = BoundedGamma.MIN_SHAPE.toFloat()..BoundedGamma.MAX_SHAPE.toFloat(),
+            )
+            if (abs(dist.mean - setting.center) > 1e-3 * (setting.hi - setting.lo) && setting.centerKind == com.mockroute.core.plan.CenterKind.Mean) Hint(I18n.f("With these limits it can't get above %s on average.", format(dist.mean)))
         }
+        GammaChart(dist, format, Modifier.fillMaxWidth().padding(top = 8.dp))
+        Hint("The higher the curve, the more often that value comes up.")
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun AccelerationCard(
-    p: SegmentPlanSettings,
-    profile: com.mockroute.core.route.RoutingProfile,
-    onChange: (Double, AccelerationPreset?) -> Unit,
-) {
-    var text by rememberSaveable { mutableStateOf(String.format(Locale.US, "%.2f", p.aMaxMps2)) }
-    // Follow outside changes (preset chips, profile switch) without fighting the user's typing.
+private fun AccelerationCard(p: SegmentPlanSettings, profile: RoutingProfile, onChange: (Double, AccelerationPreset?) -> Unit) {
+    var text by rememberSaveable { mutableStateOf(String.format(Locale.US, "%.1f", p.aMaxMps2)) }
+    // Follow outside changes (chips, another way of moving) without fighting the user's typing.
     LaunchedEffect(p.aMaxMps2) {
-        if (text.replace(',', '.').toDoubleOrNull() != p.aMaxMps2) text = String.format(Locale.US, "%.2f", p.aMaxMps2)
+        if (text.replace(',', '.').toDoubleOrNull() != p.aMaxMps2) text = String.format(Locale.US, "%.1f", p.aMaxMps2)
     }
-    Card {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Top acceleration", style = MaterialTheme.typography.titleMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val presets = AccelerationPreset.forProfile(profile) +
-                    AccelerationPreset.entries.filter { it !in AccelerationPreset.forProfile(profile) }
-                presets.forEach { preset ->
-                    FilterChip(
-                        selected = p.accelPreset == preset,
-                        onClick = { onChange(preset.aMps2, preset) },
-                        label = { Text("${preset.label} ${preset.aMps2}") },
-                    )
-                }
-            }
-            p.accelPreset?.let { Text(it.note, style = MaterialTheme.typography.bodySmall) }
-            OutlinedTextField(
-                value = text,
-                onValueChange = { t ->
-                    text = t
-                    t.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() }?.let { onChange(it, null) }
-                },
-                label = { Text("m/s² (more than 0, no upper limit)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+    Section("How hard it speeds up and brakes") {
+        val presets = AccelerationPreset.forProfile(profile)
+        Choices(presets.map { it to it.label }, presets.firstOrNull { it.aMps2 == p.aMaxMps2 }) { onChange(it!!.aMps2, it) }
+        OutlinedTextField(
+            value = text,
+            onValueChange = { t ->
+                text = t
+                t.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() }?.let { onChange(it, null) }
+            },
+            label = { Text("Acceleration in m/s²") },
+            supportingText = { Text("Walking is about 1, a normal car 1.3, full throttle 3.5. There's no upper limit.") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

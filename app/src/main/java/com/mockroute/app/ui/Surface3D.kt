@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -124,6 +123,6 @@ fun Surface3D(values: FloatArray, n: Int, modifier: Modifier = Modifier) {
             Text("Auto-rotate", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             Switch(checked = autoRotate, onCheckedChange = { autoRotate = it })
         }
-        Text("$fps fps · drag to rotate · ${n}×$n grid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Drag to turn it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

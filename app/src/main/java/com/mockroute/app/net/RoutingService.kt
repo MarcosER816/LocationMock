@@ -13,7 +13,7 @@ import kotlinx.coroutines.delay
 enum class RoutingChoice(val id: String, val label: String) {
     Ors(OpenRouteServiceProvider.ID, "OpenRouteService"),
     GraphHopper(GraphHopperProvider.ID, "GraphHopper"),
-    Straight(StraightLineProvider.ID, "Straight lines (offline)"),
+    Straight(StraightLineProvider.ID, "None: straight lines"),
     ;
 
     companion object {
@@ -58,14 +58,14 @@ class RoutingService(private val cache: RouteCache) {
             Log.w(TAG, "routing failed: ${e.userMessage}")
             val notice = when (e) {
                 is RoutingException.MissingKey, is RoutingException.Network -> e.userMessage
-                else -> "${e.userMessage} Using a straight line."
+                else -> "${e.userMessage} Straight lines for now."
             }
             StraightLineProvider.build(points, profile, notice)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // replaced by a newer request: not a failure
         } catch (e: Exception) {
             Log.e(TAG, "routing crashed", e)
-            StraightLineProvider.build(points, profile, "Routing unavailable (${e.javaClass.simpleName}). Using a straight line.")
+            StraightLineProvider.build(points, profile, "The route service failed (${e.javaClass.simpleName}). Straight lines for now.")
         }
     }
 

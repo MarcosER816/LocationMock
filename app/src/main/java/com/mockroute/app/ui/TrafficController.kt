@@ -40,7 +40,7 @@ class TrafficController(
     private val scope: CoroutineScope,
     private val repo: SettingsRepository,
     private val cache: TrafficDiskCache,
-    private val route: StateFlow<Pair<RouteGeometry?, RoutingProfile>>,
+    private val route: StateFlow<RouteToPlan>,
     private val settings: StateFlow<AppSettings?>,
 ) {
     private val zone: ZoneId get() = ZoneId.systemDefault()
@@ -57,10 +57,10 @@ class TrafficController(
     private val _status = MutableStateFlow<TrafficStatus>(TrafficStatus.Off)
     val status: StateFlow<TrafficStatus> = _status.asStateFlow()
 
-    fun setDeparture(epochS: Long) {
-        val dep = maxOf(epochS, nowS() + 60)
-        chosen.value = dep
-        _departure.value = dep
+    /** Null = leave now. */
+    fun setDeparture(epochS: Long?) {
+        chosen.value = epochS
+        _departure.value = maxOf(epochS ?: 0, nowS() + 60)
     }
 
     fun refetchNow() {
@@ -69,7 +69,7 @@ class TrafficController(
 
     init {
         scope.launch {
-            combine(route, chosen, refetch, keyFlow()) { r, dep, n, key -> Req(r.first, r.second, dep, n, key) }
+            combine(route, chosen, refetch, keyFlow()) { r, dep, n, key -> Req(r.geometry, r.profile, dep, n, key) }
                 .distinctUntilChanged()
                 // 3 s: long enough that street-by-street tracing has settled (each analysis can cost up to 12 requests).
                 .debounce(3000)
@@ -85,7 +85,7 @@ class TrafficController(
 
     private suspend fun run(r: Req) {
         val g = r.g
-        if (g == null || r.profile == RoutingProfile.Walk || g.lengthM < 200) {
+        if (g == null || !r.profile.inTraffic || g.lengthM < 200) {
             _status.value = TrafficStatus.Off
             return
         }
@@ -106,7 +106,7 @@ class TrafficController(
         } catch (e: TrafficException) {
             TrafficStatus.Error(e.userMessage)
         } catch (e: Exception) {
-            TrafficStatus.Error("Traffic failed: ${e.javaClass.simpleName} ${e.message.orEmpty()}")
+            TrafficStatus.Error("Couldn't check the traffic (${e.javaClass.simpleName}).")
         }
     }
 

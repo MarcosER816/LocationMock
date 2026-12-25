@@ -25,7 +25,8 @@ object OrsCodec {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
 
     fun profilePath(profile: RoutingProfile): String = when (profile) {
-        RoutingProfile.Walk -> "foot-walking"
+        RoutingProfile.Walk, RoutingProfile.Run -> "foot-walking"
+        RoutingProfile.Bike -> "cycling-regular"
         RoutingProfile.Car -> "driving-car"
         RoutingProfile.Bus -> "driving-hgv" // closest public profile to a city bus
     }
@@ -96,7 +97,7 @@ object OrsCodec {
         return RouteResult(
             geometry = geometry,
             distanceM = if (summary.distance > 0) summary.distance else geometry.lengthM,
-            durationS = summary.duration.takeIf { it > 0 },
+            durationS = summary.duration.takeIf { it > 0 && profile.routerKnowsTime },
             providerId = providerId,
             profile = profile,
             spans = spans,
