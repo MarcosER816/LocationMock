@@ -100,6 +100,7 @@ fun MapScreen(
     onOpenSetup: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenHelp: () -> Unit = {},
+    onOpenTutorial: () -> Unit = {},
     /** False while another screen covers the map (it stays behind them, so it never reloads or loses its place). */
     active: Boolean = true,
 ) {
@@ -129,6 +130,7 @@ fun MapScreen(
     val startPending by vm.startPending.collectAsStateWithLifecycle()
     val needsSetup by vm.needsSetup.collectAsStateWithLifecycle()
     var confirmCancel by remember { mutableStateOf(false) }
+    val lesson by vm.tutorial.state.collectAsStateWithLifecycle()
 
     /** Keeps what was drawn in the open step and goes back to the trip. */
     fun finishStep() {
@@ -609,7 +611,7 @@ fun MapScreen(
                 }
             }
             Reveal(task == Task.Place && editingSegment == null && preview == null && !byHand) {
-                Surface(onClick = { search(SearchFor.Show) }, shape = MaterialTheme.shapes.large, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(onClick = { search(SearchFor.Show) }, shape = MaterialTheme.shapes.large, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth().coach(Spot.Search)) {
                     Row(Modifier.heightIn(min = 48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Search a place", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -676,9 +678,15 @@ fun MapScreen(
                     .padding(horizontal = 4.dp)
                     .padding(end = 6.dp, bottom = 2.dp),
             )
+            Reveal(lesson.takeIf { active }) {
+                TutorialCard(it, onSkip = vm.tutorial::skip, onAction = { a -> a.run(vm) }, onMore = {
+                    vm.tutorial.end()
+                    onOpenTutorial()
+                }, onClose = vm.tutorial::end)
+            }
             // The phone isn't ready yet: say so before anything is tried in vain.
             Reveal(needsSetup && !sim.isActive && editingSegment == null && preview == null) {
-                Banner("One thing is missing before you can start.", MaterialTheme.colorScheme.tertiaryContainer) { Button(onClick = onOpenSetup) { Text("Set up") } }
+                Banner("One thing is missing before you can start.", MaterialTheme.colorScheme.tertiaryContainer) { Button(onClick = onOpenSetup, modifier = Modifier.coach(Spot.SetUp)) { Text("Set up") } }
             }
             Reveal(startPending != null && !sim.isActive) {
                 Banner("Getting the trip ready…", MaterialTheme.colorScheme.secondaryContainer) {
@@ -690,8 +698,14 @@ fun MapScreen(
                     CircularProgressIndicator(Modifier.padding(6.dp).size(20.dp), strokeWidth = 2.dp)
                 }
             }
-            Reveal(!editing && !showTimeline && !sim.isActive && selected == null && !starting && !needsSetup && startPending == null && preview == null) {
-                Banner("Tap the map or search a place: be there at once, or go there.", MaterialTheme.colorScheme.surface) {}
+            val idle = !editing && !showTimeline && !sim.isActive && selected == null && !starting && !needsSetup && startPending == null && preview == null && lesson == null
+            val invite = settings?.let { !it.tutorialOffered && it.tutorialDone.isEmpty() } == true
+            Reveal(idle && !invite) { Banner("Tap the map or search a place: be there at once, or go there.", MaterialTheme.colorScheme.surface) {} }
+            Reveal(idle && invite) {
+                Banner("New here? Learn it step by step, on this map.", MaterialTheme.colorScheme.secondaryContainer) {
+                    TextButton(onClick = { vm.tutorialOffered() }) { Text("Not now", color = androidx.compose.material3.LocalContentColor.current) }
+                    Button(onClick = onOpenTutorial) { Text("Tutorial") }
+                }
             }
             Reveal(!online) {
                 Surface(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
@@ -725,7 +739,7 @@ fun MapScreen(
                             Reveal(missing) { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
                         TextButton(onClick = { if (vm.stepChanged()) confirmCancel = true else cancelStep() }) { Text("Cancel") }
-                        Button(onClick = ::finishStep, enabled = missing == null) { Text("Done") }
+                        Button(onClick = ::finishStep, modifier = Modifier.coach(Spot.StepDone), enabled = missing == null) { Text("Done") }
                     }
                 }
             }

@@ -69,11 +69,11 @@ internal fun PlaceCard(
                     Hint(listOfNotNull(PlaceSearch.coordinates(point), distanceM?.let { I18n.f("%s away", formatDistance(it)) }).joinToString(" · "))
                 }
                 if (saved != null) PictureButton(R.drawable.ic_star, "Remove from the saved places", tint = AppColors.Amber) { onUnsave(saved) }
-                else PictureButton(R.drawable.ic_star_outline, "Save this place") { naming = true }
+                else PictureButton(R.drawable.ic_star_outline, "Save this place", Modifier.coach(Spot.Star)) { naming = true }
                 PictureButton(R.drawable.ic_close, "Close", onClick = onClose)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onBeHere, modifier = Modifier.weight(1f), busy = starting) { Text(if (starting) "Starting…" else "Be here") }
+                Button(onClick = onBeHere, modifier = Modifier.weight(1f).coach(Spot.BeHere), busy = starting) { Text(if (starting) "Starting…" else "Be here") }
                 if (!running) OutlinedButton(onClick = onRoute, enabled = !starting, modifier = Modifier.weight(1f)) { Text("Plan a route") }
             }
             if (distanceM != null && distanceM > 5) {

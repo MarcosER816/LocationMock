@@ -137,9 +137,9 @@ internal fun SimulationCard(
                         else OutlinedButton(onClick = onPause, modifier = Modifier.weight(1f)) { Text("Pause") }
                         onSkip?.let { OutlinedButton(onClick = it, modifier = Modifier.weight(1f)) { Text("Next step") } }
                     }
-                    else -> OutlinedButton(onClick = onByHand, modifier = Modifier.weight(1f)) { Text("Move by hand") }
+                    else -> OutlinedButton(onClick = onByHand, modifier = Modifier.weight(1f).coach(Spot.ByHand)) { Text("Move by hand") }
                 }
-                Button(onClick = onStop, modifier = Modifier.weight(1f), danger = true) { Text("Stop") }
+                Button(onClick = onStop, modifier = Modifier.weight(1f).coach(Spot.Stop), danger = true) { Text("Stop") }
             }
             val ink = LocalContentColor.current // inside a text button it would be blue
             FlowRow {
@@ -193,7 +193,7 @@ internal fun HandCard(speedMps: Double, mapBearing: () -> Double, onDone: () -> 
                 val ring = LocalContentColor.current
                 val dot = MaterialTheme.colorScheme.secondary
                 Canvas(
-                    Modifier.size(136.dp).semantics { contentDescription = I18n.tr("Push where you want to go") }.pointerInput(Unit) {
+                    Modifier.size(136.dp).coach(Spot.Pad).semantics { contentDescription = I18n.tr("Push where you want to go") }.pointerInput(Unit) {
                         awaitEachGesture {
                             val r = min(size.width, size.height) / 2f
                             fun at(p: Offset): Offset {
@@ -244,7 +244,7 @@ internal fun HandCard(speedMps: Double, mapBearing: () -> Double, onDone: () -> 
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onDone, modifier = Modifier.weight(1f)) { Text("Done") }
-                Button(onClick = onStop, modifier = Modifier.weight(1f), danger = true) { Text("Stop") }
+                Button(onClick = onStop, modifier = Modifier.weight(1f).coach(Spot.Stop), danger = true) { Text("Stop") }
             }
         }
     }
@@ -272,7 +272,7 @@ internal fun PreviewCard(preview: MainViewModel.Preview, atS: Double, playing: B
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val v = preview.trajectory.stateAt(atS).speedMps
                 Text("${fmtHmm(atS)} / ${fmtHmm(preview.totalS)} · ${UiUnits.speed(v)}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                Button(onClick = onClose) { Text("Close") }
+                Button(onClick = onClose, modifier = Modifier.coach(Spot.ClosePreview)) { Text("Close") }
             }
         }
     }

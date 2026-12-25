@@ -3,10 +3,16 @@ package com.mockroute.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +40,10 @@ import com.mockroute.app.setup.SetupIntents
 import com.mockroute.app.ui.theme.AppMotion
 import kotlinx.coroutines.delay
 
-private enum class Screen { Onboarding, Map, Wizard, Settings, Plan, Timeline, Search, Help }
+private enum class Screen(
+    /** Where the tutorial thinks one is; null = the map, which has several places. */
+    val tutorial: TutorialView? = TutorialView.Other,
+) { Onboarding, Map(null), Wizard, Settings, Plan(TutorialView.Speed), Timeline(TutorialView.Trip), Search(TutorialView.Search), Help, Tutorial }
 
 /** For those who don't want the phone to vibrate. */
 private object NoHaptics : androidx.compose.ui.hapticfeedback.HapticFeedback {
@@ -44,7 +53,9 @@ private object NoHaptics : androidx.compose.ui.hapticfeedback.HapticFeedback {
 @Composable
 fun AppRoot(vm: MainViewModel = viewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val lesson by vm.tutorial.state.collectAsStateWithLifecycle()
     androidx.compose.runtime.CompositionLocalProvider(
+        LocalCoach provides lesson?.spot,
         LocalHapticFeedback provides if (settings?.vibration == false) NoHaptics else LocalHapticFeedback.current,
     ) { Screens(vm) }
 }
@@ -68,9 +79,17 @@ private fun Screens(vm: MainViewModel) {
         }
     }
 
+    LaunchedEffect(screen) { vm.tutorial.screen.value = screen?.let { it.tutorial } }
+
     /** Where the search was opened, to go back there. */
     var searchFrom by rememberSaveable { mutableStateOf(Screen.Map) }
     var helpFrom by rememberSaveable { mutableStateOf(Screen.Map) }
+    var tutorialFrom by rememberSaveable { mutableStateOf(Screen.Map) }
+    fun openTutorial(from: Screen) {
+        vm.tutorialOffered()
+        tutorialFrom = from
+        screen = Screen.Tutorial
+    }
     fun openSearch(from: Screen) {
         searchFrom = from
         screen = Screen.Search
@@ -117,57 +136,79 @@ private fun Screens(vm: MainViewModel) {
                     helpFrom = Screen.Map
                     screen = Screen.Help
                 },
+                onOpenTutorial = { openTutorial(Screen.Map) },
                 active = onMap,
             )
         }
     }
     val kept = rememberSaveableStateHolder() // each screen keeps its scroll position
-    AnimatedContent(
-        targetState = screen,
-        transitionSpec = { (AppMotion.enter togetherWith AppMotion.exit).using(null) },
-        label = "screen",
-    ) { shown ->
-        if (shown != null) kept.SaveableStateProvider(shown.name) {
-            when (shown) {
-                Screen.Onboarding -> OnboardingScreen(onDone = {
-                    // Seen again from the help: back to where it was opened.
-                    screen = if (loaded.onboardingDone && loaded.wizardCompleted) Screen.Help else if (loaded.wizardCompleted) Screen.Map else Screen.Wizard
-                    vm.finishOnboarding()
-                })
-                Screen.Wizard -> {
-                    BackHandler(enabled = loaded.wizardCompleted) { screen = Screen.Map }
-                    SetupWizardScreen(vm, onDone = {
-                        vm.completeWizard()
-                        screen = Screen.Map
+    val lesson by vm.tutorial.state.collectAsStateWithLifecycle()
+    // The map has the tutorial's card among its own panels; the other screens get it on top of them.
+    val card = lesson.takeIf { screen == Screen.Plan || screen == Screen.Timeline || screen == Screen.Search }
+    Column(Modifier.fillMaxSize()) {
+        Reveal(card) {
+            Box(Modifier.background(MaterialTheme.colorScheme.background).statusBarsPadding().padding(top = 4.dp)) {
+                TutorialCard(it, onSkip = vm.tutorial::skip, onAction = { a -> a.run(vm) }, onMore = {
+                    vm.tutorial.end()
+                    openTutorial(Screen.Map)
+                }, onClose = vm.tutorial::end)
+            }
+        }
+        AnimatedContent(
+            targetState = screen,
+            modifier = Modifier.weight(1f).then(if (card != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier),
+            transitionSpec = { (AppMotion.enter togetherWith AppMotion.exit).using(null) },
+            label = "screen",
+        ) { shown ->
+            if (shown != null) kept.SaveableStateProvider(shown.name) {
+                when (shown) {
+                    Screen.Onboarding -> OnboardingScreen(onDone = {
+                        // Seen again from the help: back to where it was opened.
+                        screen = if (loaded.onboardingDone && loaded.wizardCompleted) Screen.Help else if (loaded.wizardCompleted) Screen.Map else Screen.Wizard
+                        vm.finishOnboarding()
                     })
+                    Screen.Wizard -> {
+                        BackHandler(enabled = loaded.wizardCompleted) { screen = Screen.Map }
+                        SetupWizardScreen(vm, onDone = {
+                            vm.completeWizard()
+                            screen = Screen.Map
+                        })
+                    }
+                    Screen.Settings -> {
+                        BackHandler { screen = Screen.Map }
+                        SettingsScreen(vm, onBack = { screen = Screen.Map }, onCheckSetup = { screen = Screen.Wizard }, onHelp = {
+                            helpFrom = Screen.Settings
+                            screen = Screen.Help
+                        })
+                    }
+                    Screen.Help -> {
+                        BackHandler { screen = helpFrom }
+                        HelpScreen(onBack = { screen = helpFrom }, onTutorial = { openTutorial(Screen.Help) }, onIntro = { screen = Screen.Onboarding })
+                    }
+                    Screen.Tutorial -> {
+                        BackHandler { screen = tutorialFrom }
+                        TutorialScreen(vm, onBack = { screen = tutorialFrom }, onLesson = {
+                            vm.tutorial.begin(it)
+                            screen = Screen.Map
+                        })
+                    }
+                    Screen.Search -> {
+                        BackHandler { screen = searchFrom }
+                        SearchScreen(vm, onBack = { screen = searchFrom }, onChosen = { screen = searchFrom })
+                    }
+                    Screen.Plan -> {
+                        BackHandler { screen = Screen.Map }
+                        PlanScreen(vm, onBack = { screen = Screen.Map }, indoor = editorState.mode == EditMode.Indoor)
+                    }
+                    Screen.Timeline -> {
+                        BackHandler { screen = Screen.Map }
+                        TimelineScreen(vm, onBack = { screen = Screen.Map }, onEditOnMap = { screen = Screen.Map }, onSearch = {
+                            vm.places.prepare(it)
+                            openSearch(Screen.Timeline)
+                        })
+                    }
+                    Screen.Map -> Box(Modifier.fillMaxSize()) // see-through: the map is behind
                 }
-                Screen.Settings -> {
-                    BackHandler { screen = Screen.Map }
-                    SettingsScreen(vm, onBack = { screen = Screen.Map }, onCheckSetup = { screen = Screen.Wizard }, onHelp = {
-                        helpFrom = Screen.Settings
-                        screen = Screen.Help
-                    })
-                }
-                Screen.Help -> {
-                    BackHandler { screen = helpFrom }
-                    HelpScreen(onBack = { screen = helpFrom }, onIntro = { screen = Screen.Onboarding })
-                }
-                Screen.Search -> {
-                    BackHandler { screen = searchFrom }
-                    SearchScreen(vm, onBack = { screen = searchFrom }, onChosen = { screen = searchFrom })
-                }
-                Screen.Plan -> {
-                    BackHandler { screen = Screen.Map }
-                    PlanScreen(vm, onBack = { screen = Screen.Map }, indoor = editorState.mode == EditMode.Indoor)
-                }
-                Screen.Timeline -> {
-                    BackHandler { screen = Screen.Map }
-                    TimelineScreen(vm, onBack = { screen = Screen.Map }, onEditOnMap = { screen = Screen.Map }, onSearch = {
-                        vm.places.prepare(it)
-                        openSearch(Screen.Timeline)
-                    })
-                }
-                Screen.Map -> Box(Modifier.fillMaxSize()) // see-through: the map is behind
             }
         }
     }

@@ -55,8 +55,8 @@ internal val RoutingProfile.icon: String
 
 /** A chip of a group of which exactly one is chosen; [color] = the colour of what it stands for. */
 @Composable
-internal fun Choice(selected: Boolean, label: String, color: Color? = null, enabled: Boolean = true, onClick: () -> Unit) = FilterChip(
-    selected = selected, onClick = onClick, enabled = enabled, label = { Text(label) },
+internal fun Choice(selected: Boolean, label: String, color: Color? = null, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) = FilterChip(
+    selected = selected, onClick = onClick, modifier = modifier, enabled = enabled, label = { Text(label) },
     colors = if (color == null) FilterChipDefaults.filterChipColors(
         selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
         labelColor = LocalContentColor.current,
@@ -147,6 +147,8 @@ internal fun Expander(title: String, detail: String? = null, content: @Composabl
 
 /** A small round action with a picture. [label] is read aloud. */
 @Composable
-internal fun PictureButton(icon: Int, label: String, enabled: Boolean = true, tint: Color = LocalContentColor.current, onClick: () -> Unit) = IconButton(onClick = onClick, enabled = enabled) {
+internal fun PictureButton(
+    icon: Int, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, tint: Color = LocalContentColor.current, onClick: () -> Unit,
+) = IconButton(onClick = onClick, modifier = modifier, enabled = enabled) {
     Icon(painterResource(icon), contentDescription = I18n.tr(label), tint = if (enabled) tint else tint.copy(alpha = 0.35f))
 }

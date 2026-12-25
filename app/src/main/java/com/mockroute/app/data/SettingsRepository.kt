@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mockroute.core.geo.SavedPlace
 import com.mockroute.core.plan.SegmentPlanSettings
@@ -75,6 +76,10 @@ data class AppSettings(
     val savedPlaces: List<SavedPlace> = emptyList(),
     /** Newest first. */
     val recentPlaces: List<SavedPlace> = emptyList(),
+    /** The lessons of the tutorial that were finished. */
+    val tutorialDone: Set<String> = emptySet(),
+    /** The map has offered the tutorial, and it was opened or turned down. */
+    val tutorialOffered: Boolean = false,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -108,6 +113,8 @@ class SettingsRepository(private val context: Context) {
         val vibration = booleanPreferencesKey("vibration")
         val savedPlaces = stringPreferencesKey("saved_places_v1")
         val recentPlaces = stringPreferencesKey("recent_places_v1")
+        val tutorialDone = stringSetPreferencesKey("tutorial_done")
+        val tutorialOffered = booleanPreferencesKey("tutorial_offered")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { it.toSettings() }
@@ -122,6 +129,8 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setArrival(a: Arrival) = context.dataStore.edit { it[Keys.arrival] = a.id }
     suspend fun setKeepScreenOn(on: Boolean) = context.dataStore.edit { it[Keys.keepScreenOn] = on }
+    suspend fun addTutorialDone(lesson: String) = context.dataStore.edit { it[Keys.tutorialDone] = it[Keys.tutorialDone].orEmpty() + lesson }
+    suspend fun setTutorialOffered() = context.dataStore.edit { it[Keys.tutorialOffered] = true }
     suspend fun setVibration(on: Boolean) = context.dataStore.edit { it[Keys.vibration] = on }
     suspend fun setSavedPlaces(places: List<SavedPlace>) = context.dataStore.edit { it[Keys.savedPlaces] = SavedPlace.encode(places) }
 
@@ -226,6 +235,8 @@ class SettingsRepository(private val context: Context) {
             vibration = this[Keys.vibration] ?: true,
             savedPlaces = SavedPlace.decode(this[Keys.savedPlaces]),
             recentPlaces = SavedPlace.decode(this[Keys.recentPlaces]),
+            tutorialDone = this[Keys.tutorialDone].orEmpty(),
+            tutorialOffered = this[Keys.tutorialOffered] ?: false,
         )
     }
 }

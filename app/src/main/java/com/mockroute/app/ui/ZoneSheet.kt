@@ -91,13 +91,13 @@ fun ZoneSheet(
             if (streets && def.closed) RoadsRow(vm, def)
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Choice(!streets, "Building", AppColors.Purple) { vm.setZoneKind(ZoneKind.Indoor) }
+                Choice(!streets, "Building", AppColors.Purple, modifier = Modifier.coach(Spot.Building)) { vm.setZoneKind(ZoneKind.Indoor) }
                 Choice(streets, "Streets", AppColors.Purple) { vm.setZoneKind(ZoneKind.Streets) }
             }
             if (streets) ProfileChoices(def.profile, vm::setZoneProfile)
 
             if (!def.closed) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { z.close()?.let(vm::refuse) }, enabled = state.problem == null) { Text("Finish shape") }
+                Button(onClick = { z.close()?.let(vm::refuse) }, modifier = Modifier.coach(Spot.FinishShape), enabled = state.problem == null) { Text("Finish shape") }
                 OutlinedButton(onClick = z::undoVertex, enabled = z.canUndo(def)) { Text("Undo last corner") }
                 TextButton(onClick = vm::clearArea, enabled = z.canUndo(def)) { Text("Clear") }
             } else {
@@ -125,7 +125,7 @@ fun ZoneSheet(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     OutlinedButton(onClick = onOpenPlan) { Text("Speed & time") }
                     if (!inTrip) LeaveButton(vm)
-                    OutlinedButton(onClick = vm::previewArea, enabled = status is ZoneStatus.Ready) { Text("Preview") }
+                    OutlinedButton(onClick = vm::previewArea, modifier = Modifier.coach(Spot.Preview), enabled = status is ZoneStatus.Ready) { Text("Preview") }
                 }
                 Expander("How you move around") { MovingAround(vm, def, streets) }
             }

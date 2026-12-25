@@ -33,7 +33,9 @@ zip that you extract first.)
 
 ## Using it
 The first time, follow the setup until every step is green (Settings ⚙ → **Check setup** opens it again). After that,
-the **?** button on the map (**How it works**) explains everything below on one page. The app is in English and Spanish.
+the map offers a **tutorial**: five short lessons that you do yourself on the real map, with a card that says the next
+thing to do and a yellow outline on its button. You find it again under the **?** button on the map (**How it works**),
+together with one page that explains everything below. The app is in English and Spanish.
 
 The bar at the top says what you want to do: **Place**, **Route**, **Area** or **Trip**.
 

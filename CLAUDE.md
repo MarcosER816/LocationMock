@@ -32,7 +32,7 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
    the user sets them.
 8. More to do (since 1.2.0): search places (phone's search, then Photon; only when the user taps Search), saved places,
    places shared from other apps, Run and Bike, moving by hand, preview on the map, leaving later, what happens at the
-   end (stay / go back and repeat / stop), GPX import, one-page help.
+   end (stay / go back and repeat / stop), GPX import, one-page help. Tutorial since 1.3.0 (five lessons).
 9. Noise: slow time-correlated (Gauss–Markov) drift, 1 Hz, consistent speed/bearing/altitude. Default "Realistic" (shown as "Normal"): the
    dot stays within 1 m of the true path everywhere, no jumps, no missed fixes, as Google Maps shows a real phone
    (user rule 2026-12-24); the reported accuracy stays a normal 3–7 m. "Light" ("Very good") = half. Only "Heavy" ("Bad") has errors of
@@ -97,6 +97,8 @@ Builds run in GitHub Actions; the user installs the debug APK artifact.
   (never "API", "HTTP", "cache", "Overpass", "mean"); one simple control first, exact ones under "Fine tuning" or
   "Advanced"; confusing things may be removed. Names: Place / Route / Area / Trip; Best way / Street by street / Draw
   freely; Building / Streets; Be here, Go there now, Start, Stop, Shuffle, Preview, Leave, Stay a while.
+- Tutorial (`ui/Tutorial.kt`): it watches the real app and names its buttons. When a button is renamed, moved or removed,
+  change the lesson that uses it (texts, `Modifier.coach(Spot.…)`, Spanish). It never does anything by itself.
 - Prefer doing things automatically over asking (trips work out their times by themselves).
 - Every text also in Spanish: dictionary in `ui/Spanish.kt`, `%s` for changing parts (`I18n.f`). Run
   `python3 tools/check_spanish.py`: 0 missing.

@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-25 — 1.2.0 (plain words, more to do: search, by hand, preview, leave later…) — CI + release `latest-debug`. Device checklist: docs/TESTING.md, section 0 first (not run yet)._
+_Last updated: 2026-12-25 — 1.3.0 (hands-on tutorial) — CI + release `latest-debug`. Device checklist: docs/TESTING.md, section 0 first (not run yet)._
 
 **Sections are kept as history: where two of them disagree, the one for the newest version is right.**
 
@@ -70,6 +70,24 @@ _Last updated: 2026-12-25 — 1.2.0 (plain words, more to do: search, by hand, p
 - Full translation and full unit switching (see above).
 - Material component animations are stock.
 
+## 1.3.0 (tutorial, 2026-12-25)
+User request: "Add a tutorial".
+- Five lessons done on the real map (`LESSONS` in `ui/Tutorial.kt`): Be somewhere else, Find and save places, Make a route,
+  Walk around an area, Plan a trip. Only the first one changes the phone's location, and it ends with Stop.
+- **It only watches.** `TutorialController.scene()` reads the app's state into a `Scene`; a `TutorialStep` ends when its
+  `done(before, now)` is true, goes back when what it needs is gone (`possible`), and shows a `Detour` when the user is
+  somewhere else, something is running or the setup isn't finished. Skip goes to the next step that makes sense.
+- **Card** (`TutorialCard`): among the map's bottom panels (so the map keeps its half), on top of Speed & time, Trip and
+  Search. **Outline:** `Modifier.coach(Spot.X)` on the real button, which is also scrolled into sight.
+- **Where:** the map invites once ("New here?", until opened or turned down), `?` → Tutorial, Settings → How it works.
+  Finished lessons are ticked (`tutorialDone`, `tutorialOffered` in DataStore). A lesson isn't kept if Android closes the app.
+- An area or a trip that was there before isn't touched: the lesson offers Clear (with Undo) or New trip (asks if unsaved),
+  or going on with it.
+
+Checked in the sandbox: every lesson from beginning to end with the real view model and service, wrong turns, Skip, both
+languages, and screenshots of the card over the panels, Speed & time and Trip. **Not testable there:** the card and the
+outlines on the map screen itself (TESTING.md 0.1–0.5).
+
 ## 1.2.0 (plain words and more to do, 2026-12-25)
 User request: "Make everything more understandable and add more things that the user can do and options, you can delete
 things that are confusing". New rules are in CLAUDE.md → UI rules.
@@ -82,7 +100,8 @@ things that are confusing". New rules are in CLAUDE.md → UI rules.
 - **Place card:** Be here · Go there now (5 ways) · Plan a route · Add to the trip · Copy · Google Maps.
 - **Run and Bike** (`RoutingProfile`): own speeds, accelerations and street rules. ORS and GraphHopper have no running
   profile, so Run uses the walking route without its time (`routerKnowsTime`).
-- **Move by hand:** `HandControl` + `ManualTrajectory` (`core/trajectory`), steered by `HandCard`; TrajectorySpec.Manual.
+- **Move by hand:** `HandControl` + `ManualTrajectory` (`core/trajectory`), steered by `HandCard`. Standing in one place
+  (`TrajectorySpec.Static`) is always built that way, so steering can begin at any moment.
 - **At the end** (`Arrival`: stay / repeat / stop; default in Settings, changeable while running): the service swaps in
   a `RepeatingTrajectory` on arrival; switched off on the way back it finishes that way.
 - **Leave** later (`LeaveUi`, `EXTRA_START_AT`): the service holds the first point until then; Go now starts at once.

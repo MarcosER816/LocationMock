@@ -145,7 +145,7 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                     when {
                         sim.isActive -> {
                             Text("Something is running. Stop it to change the trip.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            Button(onClick = vm::stop, danger = true) { Text("Stop") }
+                            Button(onClick = vm::stop, modifier = Modifier.coach(Spot.Stop), danger = true) { Text("Stop") }
                         }
                         t.size == 0 -> Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) { Text("Add a step first") }
                         unfinished != null -> Button(onClick = { edit(unfinished) }, modifier = Modifier.fillMaxWidth()) {
@@ -176,14 +176,14 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                     )
                 }
                 if (planning) CircularProgressIndicator(Modifier.padding(end = 12.dp).size(20.dp), strokeWidth = 2.dp)
-                OutlinedButton(onClick = onBack) { Text("Map") }
+                OutlinedButton(onClick = onBack, modifier = Modifier.coach(Spot.TripMap)) { Text("Map") }
             }
             if (t.size > 0) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LeaveButton(vm, enabled = !locked)
                 OutlinedButton(onClick = {
                     vm.previewTrip()
                     if (vm.preview.value != null) onEditOnMap()
-                }, enabled = !locked && plan?.playable == true) { Text("Preview") }
+                }, modifier = Modifier.coach(Spot.Preview), enabled = !locked && plan?.playable == true) { Text("Preview") }
                 OutlinedButton(onClick = tc::rerollAll, enabled = !locked && issues.isEmpty()) { Text("Shuffle") }
                 OutlinedButton(onClick = ::showOnMap) { Text("Show on map") }
             }
@@ -208,7 +208,7 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                         if (!(startKnown && t.anchorIsRealLocation && here)) TextButton(onClick = {
                             if (real != null) tc.anchorToRealLocation()?.let(vm::refuse)
                             else vm.captureRealLocation { fix -> if (fix != null) tc.anchorToRealLocation()?.let(vm::refuse) }
-                        }) { Text("Use my location") }
+                        }, modifier = Modifier.coach(Spot.UseMyLocation)) { Text("Use my location") }
                         if (startKnown) TextButton(onClick = {
                             showOnMap()
                             vm.showMessage("Drag A to where the trip starts")
@@ -239,12 +239,12 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                 Text(if (t.size == 0) "What do you do first?" else I18n.f("And then, from %s?", Timeline.pointLabel(t.size)), style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     OutlinedButton(onClick = { onSearch(SearchFor.TripStep) }, enabled = startKnown) { Text("🔎 Go to a place") }
-                    OutlinedButton(onClick = { addStep(SegmentKind.Route) }, enabled = startKnown) { Text("➜ Route on the map") }
-                    OutlinedButton(onClick = { addStep(SegmentKind.Pause) }, enabled = startKnown) { Text("⏸ Stay a while") }
+                    OutlinedButton(onClick = { addStep(SegmentKind.Route) }, modifier = Modifier.coach(Spot.TripRoute), enabled = startKnown) { Text("➜ Route on the map") }
+                    OutlinedButton(onClick = { addStep(SegmentKind.Pause) }, modifier = Modifier.coach(Spot.TripStay), enabled = startKnown) { Text("⏸ Stay a while") }
                     OutlinedButton(onClick = { addStep(SegmentKind.Indoor) }, enabled = startKnown) { Text("🏠 Walk around a building") }
                     OutlinedButton(onClick = { addStep(SegmentKind.Street) }, enabled = startKnown) { Text("🏘 Go around some streets") }
                     if (t.size > 0 && issues.isEmpty() && GeoMath.haversineMeters(t.boundary(t.size), t.anchor) > 20) {
-                        OutlinedButton(onClick = { vm.addTripRouteTo(t.anchor) }) { Text("↩ Back to the start") }
+                        OutlinedButton(onClick = { vm.addTripRouteTo(t.anchor) }, modifier = Modifier.coach(Spot.TripBack)) { Text("↩ Back to the start") }
                     }
                 }
                 if (t.size > 0) Expander("Add something before A") {
@@ -263,7 +263,7 @@ fun TimelineScreen(vm: MainViewModel, onBack: () -> Unit, onEditOnMap: () -> Uni
                     tc.refreshSaved()
                     showSaved = true
                 }, enabled = saved.isNotEmpty() && !locked) { Text(I18n.f("Saved trips (%s)", saved.size)) }
-                OutlinedButton(onClick = { replaceTrip(null) }, enabled = t.size > 0 && !locked) { Text("New trip") }
+                OutlinedButton(onClick = { replaceTrip(null) }, modifier = Modifier.coach(Spot.NewTrip), enabled = t.size > 0 && !locked) { Text("New trip") }
             }
             Expander("Share and open files") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

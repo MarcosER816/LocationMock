@@ -72,7 +72,7 @@ internal fun ScreenTitle(title: String, detail: String?, button: String, onBack:
             Text(title, style = MaterialTheme.typography.headlineSmall)
             detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        OutlinedButton(onClick = onBack) { Text(button) }
+        OutlinedButton(onClick = onBack, modifier = Modifier.coach(Spot.SpeedDone)) { Text(button) }
     }
 }
 
@@ -115,7 +115,7 @@ private fun ColumnScope.RoutePlan(vm: MainViewModel, onBack: () -> Unit) {
                 value = (d / t).coerceIn(slow, fast).toFloat(),
                 onValueChange = { v -> vm.setRouteTime((d / v).coerceIn(range)) },
                 valueRange = slow.toFloat()..fast.toFloat(),
-                modifier = Modifier.semantics { contentDescription = I18n.tr("How fast") },
+                modifier = Modifier.coach(Spot.SpeedSlider).semantics { contentDescription = I18n.tr("How fast") },
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Hint("Slower")

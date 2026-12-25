@@ -43,11 +43,11 @@ import com.mockroute.core.geo.GeoMath
 import com.mockroute.core.geo.LatLon
 
 /** The four things one can do. */
-enum class Task(val label: String, val color: Color) {
-    Place("Place", AppColors.Text),
-    Route("Route", AppColors.Blue),
-    Area("Area", AppColors.Purple),
-    Trip("Trip", AppColors.Green),
+enum class Task(val label: String, val color: Color, val spot: Spot) {
+    Place("Place", AppColors.Text, Spot.PlaceTab),
+    Route("Route", AppColors.Blue, Spot.RouteTab),
+    Area("Area", AppColors.Purple, Spot.AreaTab),
+    Trip("Trip", AppColors.Green, Spot.TripTab),
 }
 
 @Composable
@@ -56,6 +56,7 @@ fun TaskBar(selected: Task, onPick: (Task) -> Unit) {
         SingleChoiceSegmentedButtonRow(Modifier.padding(4.dp).fillMaxWidth()) {
             Task.entries.forEachIndexed { i, item ->
                 SegmentedButton(
+                    modifier = Modifier.coach(item.spot),
                     selected = item == selected,
                     onClick = { onPick(item) },
                     shape = SegmentedButtonDefaults.itemShape(i, Task.entries.size, baseShape = AppShapes.Button),
@@ -163,7 +164,7 @@ fun RouteSheet(
             ProfileChoices(state.profile, vm::setProfile)
             // How the path is made.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Choice(state.mode == EditMode.PointToPoint, "Best way", AppColors.Blue) { vm.setEditMode(EditMode.PointToPoint) }
+                Choice(state.mode == EditMode.PointToPoint, "Best way", AppColors.Blue, modifier = Modifier.coach(Spot.BestWay)) { vm.setEditMode(EditMode.PointToPoint) }
                 Choice(state.mode == EditMode.Streets && state.snap, "Street by street", AppColors.Cyan) { vm.startTracing(true) }
                 Choice(state.mode == EditMode.Streets && !state.snap, "Draw freely", AppColors.Amber) { vm.startTracing(false) }
             }
@@ -174,9 +175,9 @@ fun RouteSheet(
                     TrafficRow(trafficStatus, departure, vm.traffic::refetchNow)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedButton(onClick = onOpenPlan) { Text("Speed & time") }
+                    OutlinedButton(onClick = onOpenPlan, modifier = Modifier.coach(Spot.SpeedTime)) { Text("Speed & time") }
                     if (!inTrip) LeaveButton(vm)
-                    OutlinedButton(onClick = vm::previewRoute, enabled = planStatus is PlanStatus.Ready) { Text("Preview") }
+                    OutlinedButton(onClick = vm::previewRoute, modifier = Modifier.coach(Spot.Preview), enabled = planStatus is PlanStatus.Ready) { Text("Preview") }
                 }
             }
         }
@@ -218,7 +219,7 @@ internal fun SheetActions(visible: Boolean, ready: Boolean, starting: Boolean, i
     Reveal(visible) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onShuffle, enabled = ready && !starting, modifier = if (inTrip) Modifier.weight(1f) else Modifier) { Text("Shuffle") }
-            if (!inTrip) Button(onClick = onStart, enabled = ready, busy = starting, modifier = Modifier.weight(1f)) { Text(if (starting) "Starting…" else startLabel(leaveAt)) }
+            if (!inTrip) Button(onClick = onStart, enabled = ready, busy = starting, modifier = Modifier.weight(1f).coach(Spot.Start)) { Text(if (starting) "Starting…" else startLabel(leaveAt)) }
         }
     }
 }

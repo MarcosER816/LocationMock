@@ -620,4 +620,97 @@ internal val SPANISH: Map<String, String> = mapOf(
         "Cuando una ruta acaba, el móvil se queda allí. También puedes hacer que vuelva y repita, o que pare solo.",
     "Closing the app from the recent apps also stops it." to "Cerrar la app desde las apps recientes también lo para.",
     "See the introduction again" to "Ver otra vez la presentación",
+
+    // Tutorial
+    "Tutorial" to "Tutorial",
+    "Tutorial: learn it by doing it" to "Tutorial: aprende haciéndolo",
+    "New here? Learn it step by step, on this map." to "¿Primera vez? Apréndelo paso a paso, en este mapa.",
+    "Not now" to "Ahora no",
+    "Skip" to "Saltar",
+    "More lessons" to "Más lecciones",
+    "End the tutorial" to "Terminar el tutorial",
+    "%s of %s steps done" to "%s de %s pasos hechos",
+    "Begin: %s" to "Empezar: %s",
+    "✓ Done" to "✓ Hecha",
+    "You've done all the lessons. You can repeat any of them." to "Has hecho todas las lecciones. Puedes repetir la que quieras.",
+    "Short lessons that you do yourself, on the real map. A card tells you the next thing to do, and its button has a yellow outline." to
+        "Lecciones cortas que haces tú, en el mapa de verdad. Una tarjeta te dice qué hacer ahora, y su botón tiene un borde amarillo.",
+    "Put your phone in another place, move it by hand and come back. This lesson really changes the location, until you tap Stop." to
+        "Pon el móvil en otro sitio, muévelo a mano y vuelve. Esta lección cambia la ubicación de verdad, hasta que toques Parar.",
+    "Move the map with your finger, and tap the place where you want to be." to
+        "Mueve el mapa con el dedo y toca el sitio donde quieres estar.",
+    "Tap Be here. From then on your phone says it is there, in every app." to
+        "Toca Estar aquí. Desde ese momento el móvil dice que está allí, en todas las apps.",
+    "One thing is missing before your phone can do this. Tap Set up." to
+        "Falta una cosa para que el móvil pueda hacerlo. Toca Configurar.",
+    "Your phone is there now. To move around yourself, tap Move by hand." to
+        "El móvil ya está allí. Para moverte tú, toca Mover a mano.",
+    "Tap Stop: your phone goes back to its real location at once." to "Toca Parar: el móvil vuelve a su ubicación real al momento.",
+    "That's all. On the card of a place there's also “Go there now”: it takes you there along the streets, on foot, by bike or by car." to
+        "Eso es todo. En la tarjeta de un sitio también está “Ir ahora”: te lleva por las calles, a pie, en bici o en coche.",
+    "Find and save places" to "Buscar y guardar sitios",
+    "Look for a place by its name and keep it for another day. It needs internet." to
+        "Busca un sitio por su nombre y guárdalo para otro día. Necesita internet.",
+    "Tap Search a place, at the top." to "Toca Busca un sitio, arriba.",
+    "Write a name or an address, tap Search, and choose one of the results." to
+        "Escribe un nombre o una dirección, toca Buscar y elige uno de los resultados.",
+    "Here it is. Tap the star to keep this place, and give it a name." to
+        "Aquí está. Toca la estrella para guardar este sitio y ponle un nombre.",
+    "Saved. Your places are waiting in the search, even without internet. You can also share a place from Google Maps to MockRoute." to
+        "Guardado. Tus sitios te esperan en el buscador, incluso sin internet. También puedes compartir un sitio desde Google Maps con MockRoute.",
+    "From one place to another, as fast as you like. Your phone isn't told until you tap Start." to
+        "De un sitio a otro, tan rápido como quieras. El móvil no se entera hasta que tocas Empezar.",
+    "Tap the map where you want to go. A is where you start." to "Toca el mapa donde quieras ir. A es donde empiezas.",
+    "Tap Best way: the app finds the way by itself." to "Toca Mejor camino: la app busca el camino sola.",
+    "Your location isn't known yet: tap the map where you want to start." to
+        "Aún no se sabe dónde estás: toca el mapa donde quieras empezar.",
+    "This is your way, with its time. Tap Preview to watch it here on the map, without telling the phone." to
+        "Este es tu camino, con su tiempo. Toca Vista previa para verlo aquí en el mapa, sin decírselo al móvil.",
+    "That's too far for one route: 6 hours at most. Tap a nearer place, or choose a faster way to go." to
+        "Está demasiado lejos para una ruta: 6 horas como mucho. Toca un sitio más cercano, o elige una forma de ir más rápida.",
+    "Do you want to go faster or slower? Tap Speed & time." to "¿Quieres ir más rápido o más lento? Toca Velocidad y tiempo.",
+    "Move the slider and see how the time changes. Tap Done when you like it." to
+        "Mueve la barra y mira cómo cambia el tiempo. Toca Listo cuando te guste.",
+    "Your route is ready. Start makes your phone travel it for real; Stop, in the app or in the notification, brings it back." to
+        "Tu ruta está lista. Empezar hace que el móvil la recorra de verdad; Parar, en la app o en la notificación, lo trae de vuelta.",
+    "Draw a building and wander inside it. Your phone isn't told until you tap Start." to
+        "Dibuja un edificio y muévete por dentro. El móvil no se entera hasta que tocas Empezar.",
+    "There's already an area on the map. Clear it to draw a new one, or skip this to go on with it." to
+        "Ya hay una zona en el mapa. Bórrala para dibujar otra, o salta esto para seguir con ella.",
+    "Tap Building: it's the easiest one to begin with." to "Toca Edificio: es lo más fácil para empezar.",
+    "Move the map to a building and tap at least 3 of its corners, one after another." to
+        "Lleva el mapa a un edificio y toca al menos 3 de sus esquinas, una tras otra.",
+    "Tap the corners that are left, and then the first one again to finish the shape." to
+        "Toca las esquinas que falten y luego otra vez la primera, para cerrar la forma.",
+    "Tap the wall where you come in, and then the wall where you go out." to
+        "Toca la pared por donde entras y luego la pared por donde sales.",
+    "Tap Preview to watch how you would walk around inside." to "Toca Vista previa para ver cómo te moverías por dentro.",
+    "Well done. “Streets” does the same, but only along the streets of the area. With “Favourite spots” you choose where you spend more time." to
+        "Muy bien. “Calles” hace lo mismo, pero solo por las calles de la zona. Con “Sitios favoritos” eliges dónde pasas más tiempo.",
+    "Go somewhere, stay a while and come back. Your phone isn't told until you tap Start." to
+        "Ve a un sitio, quédate un rato y vuelve. El móvil no se entera hasta que tocas Empezar.",
+    "There's already a trip here. Tap New trip for an empty one, or skip this to add to it." to
+        "Ya hay un viaje aquí. Toca Viaje nuevo para empezar uno vacío, o salta esto para añadirle pasos.",
+    "First, go somewhere: tap Route on the map." to "Primero, ve a algún sitio: toca Ruta en el mapa.",
+    "The app has to know where you are first. Tap Use my location." to
+        "Antes, la app tiene que saber dónde estás. Toca Usar mi ubicación.",
+    "Tap the map where you want to go. When the way appears, tap Done." to
+        "Toca el mapa donde quieras ir. Cuando aparezca el camino, toca Listo.",
+    "Now stop there for a time: tap Stay a while." to "Ahora para allí un tiempo: toca Quedarse un rato.",
+    "And come home: tap Back to the start." to "Y vuelve a casa: toca Volver al inicio.",
+    "The times appear by themselves. Tap Preview to watch the whole trip." to
+        "Los tiempos salen solos. Toca Vista previa para ver el viaje entero.",
+    "That's a trip. Start makes your phone do all of it, one step after another. Save keeps it for another day." to
+        "Eso es un viaje. Empezar hace que el móvil lo haga entero, un paso tras otro. Guardar lo conserva para otro día.",
+    "Something is running. Tap Stop first." to "Hay algo en marcha. Antes toca Parar.",
+    "A step of the trip is open. Tap Done or Cancel first." to "Hay un paso del viaje abierto. Antes toca Listo o Cancelar.",
+    "Watch it as long as you like. Then close the preview to go on." to
+        "Míralo cuanto quieras. Luego cierra la vista previa para seguir.",
+    "Tap Done to go back to the map." to "Toca Listo para volver al mapa.",
+    "Tap Map to go back to the map." to "Toca Mapa para volver al mapa.",
+    "Go back to the map to go on." to "Vuelve al mapa para seguir.",
+    "Tap Place, at the top." to "Toca Sitio, arriba.",
+    "Tap Route, at the top." to "Toca Ruta, arriba.",
+    "Tap Area, at the top." to "Toca Zona, arriba.",
+    "Tap Trip, at the top." to "Toca Viaje, arriba.",
 )

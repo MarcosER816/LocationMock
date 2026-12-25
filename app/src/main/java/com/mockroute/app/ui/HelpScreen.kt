@@ -59,13 +59,14 @@ private val TOPICS = listOf(
 
 /** What the app can do and how, in a few sentences each. */
 @Composable
-fun HelpScreen(onBack: () -> Unit, onIntro: () -> Unit) {
+fun HelpScreen(onBack: () -> Unit, onTutorial: () -> Unit, onIntro: () -> Unit) {
     Scaffold { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ScreenTitle("How it works", null, "Done", onBack)
+            Button(onClick = onTutorial, modifier = Modifier.fillMaxWidth()) { Text("Tutorial: learn it by doing it") }
             TOPICS.forEach { t ->
                 Card(Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -1079,6 +1079,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- 1.3.0: tutorial ------------------------------------------------------------------------------
+
+    val tutorial = TutorialController(this, viewModelScope) { lesson -> viewModelScope.launch { repo.addTutorialDone(lesson.id) } }
+
+    fun tutorialOffered() = viewModelScope.launch { repo.setTutorialOffered() }
+
     // Last, so that everything above exists when the first values arrive.
     init {
         initStage10()

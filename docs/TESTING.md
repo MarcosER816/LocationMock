@@ -8,25 +8,30 @@ where they differ a lot).
 |---|---|---|
 | | | |
 
-**Short on time?** Do section 0 only: it covers what is new in 1.2.0.
+**Short on time?** Do section 0 only: it covers what is new in 1.2.0 and 1.3.0. The tutorial (0.1–0.5) goes through most of it.
 
-## 0. New in 1.2.0
+## 0. New in 1.2.0 and 1.3.0
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 0.1 | Tap **Search a place**, type a name you know, Search | A list; tapping one shows it on the map with its name | |
-| 0.2 | Tap **☆** on a place, give it a name, search again | It is under "Saved places" | |
-| 0.3 | In Google Maps: a place → Share → MockRoute | MockRoute opens on that place (or searches its name) | |
-| 0.4 | A place → **Go there now** → 🚶 | It walks there along the streets from where you are | |
-| 0.5 | **Be here** → **Move by hand**, push the pad | The dot moves that way, faster near the edge; it stops when you let go | |
-| 0.6 | A route → **Preview** | A dot runs the whole way on the map in seconds; Google Maps still shows your real place | |
-| 0.7 | A route → **Leave** → in a few minutes → **Start** | The phone waits at A and sets off by itself at that time, also with the screen off | |
-| 0.8 | While it runs: **At the end** → Go back and repeat | On arrival it turns round and goes back, without a jump | |
-| 0.9 | Same route with Walk, Run, Bike, Car | The time changes at once for each | |
-| 0.10 | **Speed & time**: move the slider, choose Steady | The time changes with it; the graph gets flatter | |
-| 0.11 | Trip: add **Go to a place**, **Stay a while**, **Back to the start** | The times appear by themselves; **Start** runs everything | |
-| 0.12 | Trip → Share and open files → open a GPX track | It becomes a trip | |
-| 0.13 | Follow button (red dot) on the map while something runs | The map follows the dot; dragging the map stops following | |
-| 0.14 | Settings → Español | Everything is in Spanish | |
+| 0.1 | Open the app after updating | "New here?" at the bottom of the map; **Tutorial** opens five lessons | |
+| 0.2 | Do the lesson **Be somewhere else** | The card says each next thing and goes on by itself; the button for it has a yellow outline; at the end the phone is back at its real location | |
+| 0.3 | Do **Find and save places**, **Make a route** and **Plan a trip** | The card is also on the search, Speed & time and Trip screens, and hides nothing you need | |
+| 0.4 | Do **Walk around an area** | Corners, walls and Preview are recognised one after another | |
+| 0.5 | In a lesson, do something else (another tab, start something) | The card says how to go on; **Skip** and **✕** always work | |
+| 0.6 | Tap **Search a place**, type a name you know, Search | A list; tapping one shows it on the map with its name | |
+| 0.7 | Tap **☆** on a place, give it a name, search again | It is under "Saved places" | |
+| 0.8 | In Google Maps: a place → Share → MockRoute | MockRoute opens on that place (or searches its name) | |
+| 0.9 | A place → **Go there now** → 🚶 | It walks there along the streets from where you are | |
+| 0.10 | **Be here** → **Move by hand**, push the pad | The dot moves that way, faster near the edge; it stops when you let go | |
+| 0.11 | A route → **Preview** | A dot runs the whole way on the map in seconds; Google Maps still shows your real place | |
+| 0.12 | A route → **Leave** → in a few minutes → **Start** | The phone waits at A and sets off by itself at that time, also with the screen off | |
+| 0.13 | While it runs: **At the end** → Go back and repeat | On arrival it turns round and goes back, without a jump | |
+| 0.14 | Same route with Walk, Run, Bike, Car | The time changes at once for each | |
+| 0.15 | **Speed & time**: move the slider, choose Steady | The time changes with it; the graph gets flatter | |
+| 0.16 | Trip: add **Go to a place**, **Stay a while**, **Back to the start** | The times appear by themselves; **Start** runs everything | |
+| 0.17 | Trip → Share and open files → open a GPX track | It becomes a trip | |
+| 0.18 | Follow button (red dot) on the map while something runs | The map follows the dot; dragging the map stops following | |
+| 0.19 | Settings → Español | Everything is in Spanish | |
 
 ## 1. Install and setup
 | # | Check | Expected | Result |
